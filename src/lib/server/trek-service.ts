@@ -3,10 +3,12 @@ import { parseNamedRounds } from '$lib/named-rounds';
 export type { AlbumInput } from '$lib/curated-albums';
 import { rankByScore } from '$lib/ranking';
 import type { SimpleAlbum } from '$lib/dbtypes';
+import { findAlbumMatches } from '$lib/server/album-matching';
 import { db } from '$lib/server/db';
 import {
 	albumSelections,
 	curatedAlbums,
+	namedTrekAlbums,
 	ratings,
 	trekParticipants,
 	trekRounds,
@@ -19,15 +21,32 @@ import {
 	and,
 	asc,
 	count,
+	countDistinct,
 	desc,
 	eq,
 	inArray,
 	isNotNull,
+	lte,
+	notExists,
+	or,
 	sql
 } from 'drizzle-orm';
 
 type Trek = typeof treks.$inferSelect;
 type TrekRound = typeof trekRounds.$inferSelect;
+type TrekTransaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
+type DatabaseReader = typeof db | TrekTransaction;
+
+const selectionAlbumId = sql<string>`coalesce(${albumSelections.namedAlbumId}, ${albumSelections.id})`;
+const ratingAlbumId = sql<string>`coalesce(${ratings.namedAlbumId}, ${ratings.selectionId})`;
+const selectionMetadata = {
+	spotifyAlbumId: albumSelections.spotifyAlbumId,
+	albumName: albumSelections.albumName,
+	artistName: albumSelections.artistName,
+	releaseDate: albumSelections.releaseDate,
+	imageUrl: albumSelections.imageUrl,
+	externalUrl: albumSelections.externalUrl
+};
 
 const DASHBOARD_TOP_ARTIST_LIMIT = 5;
 
@@ -146,11 +165,16 @@ export async function listTreksForUser(userId: string) {
  */
 export async function getPersonalStats(userId: string) {
 	const userSelectionIds = db
-		.select({ selectionId: ratings.selectionId })
+		.select({ id: ratings.selectionId })
+		.from(ratings)
+		.where(eq(ratings.userId, userId));
+	const userNamedAlbumIds = db
+		.select({ id: ratings.namedAlbumId })
 		.from(ratings)
 		.where(eq(ratings.userId, userId));
 	const averageScoreTenth = sql<string | null>`avg(${ratings.scoreTenth})`;
-	const normalizedArtistName = sql<string>`lower(trim(${albumSelections.artistName}))`;
+	const album = getRatedAlbumPick();
+	const normalizedArtistName = sql<string>`lower(trim(${album.artistName}))`;
 	const artistAlbumCount = count();
 
 	const [
@@ -176,14 +200,19 @@ export async function getPersonalStats(userId: string) {
 		db
 			.select({ averageScoreTenth })
 			.from(ratings)
-			.where(inArray(ratings.selectionId, userSelectionIds)),
+			.where(
+				or(
+					inArray(ratings.selectionId, userSelectionIds),
+					inArray(ratings.namedAlbumId, userNamedAlbumIds)
+				)
+			),
 		db
 			.select({
-				artistName: sql<string>`min(${albumSelections.artistName})`,
+				artistName: sql<string>`min(${album.artistName})`,
 				albumCount: artistAlbumCount
 			})
 			.from(ratings)
-			.innerJoin(albumSelections, eq(ratings.selectionId, albumSelections.id))
+			.innerJoinLateral(album, sql`true`)
 			.where(eq(ratings.userId, userId))
 			.groupBy(normalizedArtistName)
 			.orderBy(desc(artistAlbumCount), asc(normalizedArtistName))
@@ -353,8 +382,28 @@ export async function joinTrek(inviteCode: string, userId: string) {
 				await refreshCuratedRounds(tx, locked);
 				return trek.id;
 			});
-		case 'years':
 		case 'named':
+			return db.transaction(async (tx) => {
+				const locked = await lockTrek(tx, trek.id);
+				if (await getMembership(trek.id, userId, tx)) {
+					return trek.id;
+				}
+				if (locked.status === 'completed') {
+					throw error(409, 'This trek has already completed.');
+				}
+				const round = await getActiveRound(trek.id, tx);
+				if (round?.status === 'rating') {
+					throw error(
+						409,
+						'New participants can join after the current round wraps.'
+					);
+				}
+				await tx
+					.insert(trekParticipants)
+					.values({ trekId: trek.id, userId, role: 'participant' });
+				return trek.id;
+			});
+		case 'years':
 			break;
 	}
 
@@ -436,11 +485,14 @@ export async function getTrekDetail(trekId: string, userId: string) {
 
 	const rounds = await getRounds(trekId);
 	const currentRound = rounds.find(isActiveRound) ?? null;
+	const pickingNamedAlbums =
+		trek.type === 'named' && currentRound?.status === 'selecting';
 	const selections = currentRound
 		? await getSelectionsForRound(
 				currentRound.id,
 				userId,
-				getRatingParticipantIds(trek, participants)
+				getRatingParticipantIds(trek, participants),
+				pickingNamedAlbums
 			)
 		: [];
 	const completedYears = rounds.filter(
@@ -458,6 +510,11 @@ export async function getTrekDetail(trekId: string, userId: string) {
 		completedYears > 0 ? await getRankedAlbumsForTrek(trekId) : [];
 	const rankedYearsCount = await getRankedConcludedYearsCountForTrek(trekId);
 	const rankedAlbumsCount = await getAlbumCountForTrek(trekId);
+	const distinctAlbums = selections.filter(
+		(selection) => !selection.sharesRoundRating
+	);
+	const mySelection =
+		selections.find((selection) => selection.userId === userId) ?? null;
 
 	return {
 		trek,
@@ -470,9 +527,10 @@ export async function getTrekDetail(trekId: string, userId: string) {
 		rankedAlbums,
 		rankedAlbumsCount,
 		currentRound,
-		selections,
-		mySelection:
-			selections.find((selection) => selection.userId === userId) ?? null,
+		selections: pickingNamedAlbums
+			? selections.filter((selection) => selection.userId === userId)
+			: selections,
+		mySelection,
 		progress: {
 			participantCount: participants.length,
 			selectionCount: selections.length,
@@ -486,11 +544,14 @@ export async function getTrekDetail(trekId: string, userId: string) {
 				remainingYears.length
 			),
 			requiredRatingCount: currentRound
-				? participants.length * selections.length
+				? participants.length * distinctAlbums.length
 				: 0,
-			ratingCount: selections.reduce(
+			ratingCount: distinctAlbums.reduce(
 				(sum, selection) => sum + selection.ratingCount,
 				0
+			),
+			selectionsLocked: distinctAlbums.some(
+				(selection) => selection.hasRatingFromRound
 			),
 			canAdvance: !currentRound && trek.status === 'active'
 		}
@@ -536,7 +597,7 @@ export async function getConcludedYearDetail(input: {
 		throw error(404, 'Concluded year not found.');
 	}
 
-	const selections = await getSelectionsForConcludedRound(round.id);
+	const selections = await getSelectionsForConcludedRound(round);
 	const scoreValues = selections.flatMap((selection) =>
 		selection.ratings.map((rating) => rating.scoreTenth)
 	);
@@ -702,6 +763,11 @@ export async function updateTrek(input: {
 		if (trek.type === 'curated') {
 			await tx.delete(curatedAlbums).where(eq(curatedAlbums.trekId, trek.id));
 		}
+		if (trek.type === 'named') {
+			await tx
+				.delete(namedTrekAlbums)
+				.where(eq(namedTrekAlbums.trekId, trek.id));
+		}
 		const [updatedTrek] = await tx
 			.update(treks)
 			.set({
@@ -819,6 +885,28 @@ export async function removeParticipant(input: {
 		return;
 	}
 
+	if (trek?.type === 'named') {
+		await db.transaction(async (tx) => {
+			await lockTrek(tx, trek.id);
+			const round = await getActiveRound(trek.id, tx);
+			if (round) {
+				await deleteNamedPick(tx, round.id, input.participantId);
+			}
+			await tx
+				.delete(trekParticipants)
+				.where(
+					and(
+						eq(trekParticipants.trekId, trek.id),
+						eq(trekParticipants.userId, input.participantId)
+					)
+				);
+			if (round) {
+				await refreshNamedRound(tx, trek.id, round.id);
+			}
+		});
+		return;
+	}
+
 	const activeRound = await getActiveRound(input.trekId);
 
 	if (activeRound && (await getRatingCountForRound(activeRound.id)) > 0) {
@@ -866,15 +954,140 @@ export async function deleteTrek(input: { trekId: string; userId: string }) {
 	await db.delete(treks).where(eq(treks.id, input.trekId));
 }
 
+type AlbumSelectionOptions = {
+	roundId?: string;
+	duplicate?: { kind: 'link'; albumId: string } | { kind: 'separate' };
+};
+
+/** Save a pick, or return possible matches that need a named-round picker's decision. */
 export async function selectAlbum(
 	trekId: string,
 	userId: string,
-	input: AlbumInput
+	input: AlbumInput,
+	options: AlbumSelectionOptions = {}
 ) {
 	await assertMember(trekId, userId);
-	if (isCuratedTrek(await getTrek(trekId)))
+	const trek = await getTrek(trekId);
+	if (isCuratedTrek(trek)) {
 		throw error(409, 'Curated albums are fixed when the trek is created.');
+	}
 	validateAlbumInput(input);
+	const album = {
+		spotifyAlbumId: cleanOptional(input.spotifyAlbumId),
+		albumName: input.albumName.trim(),
+		artistName: input.artistName.trim(),
+		releaseDate: cleanOptional(input.releaseDate),
+		imageUrl: cleanOptional(input.imageUrl),
+		externalUrl: cleanOptional(input.externalUrl)
+	};
+
+	if (trek?.type === 'named') {
+		return db.transaction(async (tx) => {
+			await lockTrek(tx, trekId);
+			await assertMember(trekId, userId, tx);
+			const round = await getActiveRound(trekId, tx);
+			if (!round || (options.roundId && round.id !== options.roundId)) {
+				throw new Error(
+					'The active round changed. Choose an album for the current round.'
+				);
+			}
+			if (round.status !== 'selecting') {
+				throw new Error('Album selections are locked once rating starts.');
+			}
+
+			const [previousPick] = await tx
+				.select({
+					namedAlbumId: albumSelections.namedAlbumId,
+					...selectionMetadata
+				})
+				.from(albumSelections)
+				.where(
+					and(
+						eq(albumSelections.roundId, round.id),
+						eq(albumSelections.userId, userId)
+					)
+				);
+			const repeatsPick =
+				previousPick &&
+				Object.entries(album).every(
+					([key, value]) => previousPick[key as keyof typeof album] === value
+				);
+			if (repeatsPick && options.duplicate?.kind !== 'link') {
+				return;
+			}
+
+			let namedAlbumId: string | undefined;
+			if (options.duplicate?.kind !== 'separate') {
+				const candidates = await tx
+					.select({
+						albumId: sql<string>`${albumSelections.namedAlbumId}`,
+						albumName: albumSelections.albumName,
+						artistName: albumSelections.artistName,
+						spotifyAlbumId: albumSelections.spotifyAlbumId,
+						externalUrl: albumSelections.externalUrl,
+						releaseDate: albumSelections.releaseDate,
+						roundName: trekRounds.name
+					})
+					.from(albumSelections)
+					.innerJoin(trekRounds, eq(trekRounds.id, albumSelections.roundId))
+					.where(
+						and(
+							eq(trekRounds.trekId, trekId),
+							isNotNull(albumSelections.namedAlbumId),
+							sql`not (${albumSelections.roundId} = ${round.id} and ${albumSelections.userId} = ${userId})`
+						)
+					)
+					.orderBy(asc(albumSelections.createdAt), asc(albumSelections.id));
+				const matches = findAlbumMatches(album, candidates);
+				const requestedId =
+					options.duplicate?.kind === 'link'
+						? options.duplicate.albumId
+						: undefined;
+				namedAlbumId = matches.find(
+					(match) => match.albumId === requestedId
+				)?.albumId;
+				if (!namedAlbumId && matches.length > 0) {
+					return { matches, roundId: round.id };
+				}
+				if (requestedId && !namedAlbumId) {
+					throw new Error(
+						'That match is no longer available. Save the album again to continue.'
+					);
+				}
+			}
+
+			if (repeatsPick && namedAlbumId === previousPick.namedAlbumId) {
+				return;
+			}
+			if (!namedAlbumId) {
+				const [created] = await tx
+					.insert(namedTrekAlbums)
+					.values({ trekId })
+					.returning();
+				namedAlbumId = created.id;
+			}
+			const values = { ...album, namedAlbumId };
+			const pickedAt = sql`timezone('UTC', clock_timestamp())`;
+			await tx
+				.insert(albumSelections)
+				.values({ ...values, roundId: round.id, userId, createdAt: pickedAt })
+				.onConflictDoUpdate({
+					target: [albumSelections.roundId, albumSelections.userId],
+					set: {
+						...values,
+						createdAt:
+							namedAlbumId === previousPick?.namedAlbumId ? undefined : pickedAt
+					}
+				});
+			if (
+				previousPick?.namedAlbumId &&
+				previousPick.namedAlbumId !== namedAlbumId
+			) {
+				await deleteUnusedNamedAlbum(tx, previousPick.namedAlbumId);
+			}
+			await refreshNamedRound(tx, trekId, round.id);
+		});
+	}
 
 	const round = await getActiveRound(trekId);
 
@@ -888,26 +1101,10 @@ export async function selectAlbum(
 
 	await db
 		.insert(albumSelections)
-		.values({
-			roundId: round.id,
-			userId,
-			spotifyAlbumId: cleanOptional(input.spotifyAlbumId),
-			albumName: input.albumName.trim(),
-			artistName: input.artistName.trim(),
-			releaseDate: cleanOptional(input.releaseDate),
-			imageUrl: cleanOptional(input.imageUrl),
-			externalUrl: cleanOptional(input.externalUrl)
-		})
+		.values({ ...album, roundId: round.id, userId })
 		.onConflictDoUpdate({
 			target: [albumSelections.roundId, albumSelections.userId],
-			set: {
-				spotifyAlbumId: cleanOptional(input.spotifyAlbumId),
-				albumName: input.albumName.trim(),
-				artistName: input.artistName.trim(),
-				releaseDate: cleanOptional(input.releaseDate),
-				imageUrl: cleanOptional(input.imageUrl),
-				externalUrl: cleanOptional(input.externalUrl)
-			}
+			set: album
 		});
 
 	await refreshRoundState(trekId, round.id);
@@ -916,11 +1113,29 @@ export async function selectAlbum(
 export async function deleteOwnSelection(input: {
 	trekId: string;
 	userId: string;
+	roundId?: string;
 }) {
 	await assertMember(input.trekId, input.userId);
 
-	if (isCuratedTrek(await getTrek(input.trekId)))
+	const trek = await getTrek(input.trekId);
+	if (isCuratedTrek(trek)) {
 		throw error(409, 'Curated albums cannot be deleted.');
+	}
+	if (trek?.type === 'named') {
+		await db.transaction(async (tx) => {
+			await lockTrek(tx, trek.id);
+			await assertMember(trek.id, input.userId, tx);
+			const round = await getActiveRound(trek.id, tx);
+			if (!round || (input.roundId && round.id !== input.roundId)) {
+				throw new Error('The active round changed.');
+			}
+			if (!(await deleteNamedPick(tx, round.id, input.userId))) {
+				throw new Error('Album selection not found.');
+			}
+			await refreshNamedRound(tx, trek.id, round.id);
+		});
+		return;
+	}
 
 	const round = await getActiveRound(input.trekId);
 
@@ -966,7 +1181,59 @@ export async function rateSelection(input: {
 		throw new Error('Rating must be between 0 and 5.');
 	}
 
-	if (isCuratedTrek(await getTrek(input.trekId))) {
+	const trek = await getTrek(input.trekId);
+	if (trek?.type === 'named') {
+		await db.transaction(async (tx) => {
+			await lockTrek(tx, trek.id);
+			await assertMember(trek.id, input.userId, tx);
+			const round = await getActiveRound(trek.id, tx);
+			if (round?.status !== 'rating') {
+				throw new Error('Ratings are only open during the active round.');
+			}
+			const [selection] = await tx
+				.select({ namedAlbumId: albumSelections.namedAlbumId })
+				.from(albumSelections)
+				.where(
+					and(
+						eq(albumSelections.id, input.selectionId),
+						eq(albumSelections.roundId, round.id)
+					)
+				);
+			if (!selection?.namedAlbumId) {
+				throw new Error('Album selection not found in the active round.');
+			}
+			const now = new Date();
+			const values = {
+				scoreTenth: input.scoreTenth,
+				note: cleanOptional(input.note),
+				updatedAt: now
+			};
+			const [saved] = await tx
+				.insert(ratings)
+				.values({
+					...values,
+					namedAlbumId: selection.namedAlbumId,
+					namedRoundId: round.id,
+					userId: input.userId,
+					createdAt: now
+				})
+				.onConflictDoUpdate({
+					target: [ratings.namedAlbumId, ratings.userId],
+					set: values,
+					setWhere: eq(ratings.namedRoundId, round.id)
+				})
+				.returning({ id: ratings.id });
+			if (!saved) {
+				throw new Error(
+					'Your rating from the earlier round already counts for this album.'
+				);
+			}
+			await refreshNamedRound(tx, trek.id, round.id);
+		});
+		return;
+	}
+
+	if (isCuratedTrek(trek)) {
 		await db.transaction(async (tx) => {
 			const trek = await lockCuratedTrek(tx, input.trekId);
 			const [member] = await tx
@@ -1083,27 +1350,34 @@ export async function startNextRound(trekId: string) {
 			return db.transaction(async (tx) =>
 				advanceCuratedRound(tx, await lockCuratedTrek(tx, trekId))
 			);
-		case 'named': {
-			const activeRound = await getActiveRound(trekId);
-			if (activeRound) return activeRound;
-			const pendingRounds = (await getRounds(trekId)).filter(
-				(round) => round.status === 'pending'
-			);
-			if (!pendingRounds.length) {
-				await completeTrek(trekId);
-				return null;
-			}
-			const round =
-				trek.roundOrder === 'consecutive'
-					? pendingRounds[0]
-					: pendingRounds[Math.floor(Math.random() * pendingRounds.length)];
-			const [started] = await db
-				.update(trekRounds)
-				.set({ status: 'selecting' })
-				.where(eq(trekRounds.id, round.id))
-				.returning();
-			return started ?? null;
-		}
+		case 'named':
+			return db.transaction(async (tx) => {
+				const locked = await lockTrek(tx, trekId);
+				const activeRound = await getActiveRound(trekId, tx);
+				if (activeRound) {
+					return activeRound;
+				}
+				if (locked.status === 'completed') {
+					return null;
+				}
+				const pendingRounds = (await getRounds(trekId, tx)).filter(
+					(round) => round.status === 'pending'
+				);
+				if (!pendingRounds.length) {
+					await completeTrek(trekId, tx);
+					return null;
+				}
+				const round =
+					locked.roundOrder === 'consecutive'
+						? pendingRounds[0]
+						: pendingRounds[Math.floor(Math.random() * pendingRounds.length)];
+				const [started] = await tx
+					.update(trekRounds)
+					.set({ status: 'selecting' })
+					.where(eq(trekRounds.id, round.id))
+					.returning();
+				return started ?? null;
+			});
 		case 'years':
 			break;
 	}
@@ -1160,8 +1434,12 @@ export async function getTrekMemberships(userId: string) {
 	return rows;
 }
 
-async function assertMember(trekId: string, userId: string) {
-	const membership = await getMembership(trekId, userId);
+async function assertMember(
+	trekId: string,
+	userId: string,
+	reader: DatabaseReader = db
+) {
+	const membership = await getMembership(trekId, userId, reader);
 
 	if (!membership) {
 		throw error(403, 'You are not a participant in this trek.');
@@ -1190,8 +1468,12 @@ async function getTrek(trekId: string) {
 	return rows[0] ?? null;
 }
 
-async function getMembership(trekId: string, userId: string) {
-	const rows = await db
+async function getMembership(
+	trekId: string,
+	userId: string,
+	reader: DatabaseReader = db
+) {
+	const rows = await reader
 		.select()
 		.from(trekParticipants)
 		.where(
@@ -1215,16 +1497,16 @@ async function getParticipantCount(trekId: string) {
 	return rows[0]?.value ?? 0;
 }
 
-async function getRounds(trekId: string) {
-	return db
+async function getRounds(trekId: string, reader: DatabaseReader = db) {
+	return reader
 		.select()
 		.from(trekRounds)
 		.where(eq(trekRounds.trekId, trekId))
 		.orderBy(asc(trekRounds.position));
 }
 
-async function getActiveRound(trekId: string) {
-	const rows = await db
+async function getActiveRound(trekId: string, reader: DatabaseReader = db) {
+	const rows = await reader
 		.select()
 		.from(trekRounds)
 		.where(
@@ -1279,19 +1561,16 @@ async function getRatingCountForRound(roundId: string) {
 async function getSelectionsForRound(
 	roundId: string,
 	userId: string,
-	participantIds?: string[]
+	participantIds: string[] | undefined,
+	hideRatings: boolean
 ) {
 	const selections = await db
 		.select({
 			id: albumSelections.id,
+			albumId: selectionAlbumId,
 			roundId: albumSelections.roundId,
 			userId: albumSelections.userId,
-			spotifyAlbumId: albumSelections.spotifyAlbumId,
-			albumName: albumSelections.albumName,
-			artistName: albumSelections.artistName,
-			releaseDate: albumSelections.releaseDate,
-			imageUrl: albumSelections.imageUrl,
-			externalUrl: albumSelections.externalUrl,
+			...selectionMetadata,
 			createdAt: albumSelections.createdAt,
 			userName: users.name,
 			userEmail: users.email,
@@ -1300,14 +1579,15 @@ async function getSelectionsForRound(
 		.from(albumSelections)
 		.innerJoin(users, eq(albumSelections.userId, users.id))
 		.where(eq(albumSelections.roundId, roundId))
-		.orderBy(asc(albumSelections.createdAt));
+		.orderBy(asc(albumSelections.createdAt), asc(albumSelections.id));
 
-	const selectionIds = selections.map((selection) => selection.id);
+	const albumIds = selections.map((selection) => selection.albumId);
 	const ratingRows =
-		selectionIds.length > 0
+		!hideRatings && albumIds.length > 0
 			? await db
 					.select({
-						selectionId: ratings.selectionId,
+						albumId: ratingAlbumId,
+						namedRoundId: ratings.namedRoundId,
 						userId: ratings.userId,
 						scoreTenth: ratings.scoreTenth,
 						note: ratings.note
@@ -1315,7 +1595,7 @@ async function getSelectionsForRound(
 					.from(ratings)
 					.where(
 						and(
-							inArray(ratings.selectionId, selectionIds),
+							ratingsForAlbums(albumIds),
 							participantIds
 								? inArray(ratings.userId, participantIds)
 								: undefined
@@ -1323,9 +1603,9 @@ async function getSelectionsForRound(
 					)
 			: [];
 
-	return selections.map((selection) => {
+	return flagSharedRoundRatings(selections).map((selection) => {
 		const selectionRatings = ratingRows.filter(
-			(rating) => rating.selectionId === selection.id
+			(rating) => rating.albumId === selection.albumId
 		);
 		const scoreTotal = selectionRatings.reduce(
 			(sum, rating) => sum + rating.scoreTenth,
@@ -1341,6 +1621,9 @@ async function getSelectionsForRound(
 				email: selection.userEmail
 			}),
 			ratingCount: selectionRatings.length,
+			hasRatingFromRound: selectionRatings.some(
+				(rating) => !rating.namedRoundId || rating.namedRoundId === roundId
+			),
 			averageScore:
 				selectionRatings.length > 0
 					? formatScore(scoreTotal / selectionRatings.length)
@@ -1348,6 +1631,9 @@ async function getSelectionsForRound(
 			myRating: myRating
 				? {
 						...myRating,
+						isCarriedOver: Boolean(
+							myRating.namedRoundId && myRating.namedRoundId !== roundId
+						),
 						displayScore: formatScore(myRating.scoreTenth)
 					}
 				: null
@@ -1355,18 +1641,32 @@ async function getSelectionsForRound(
 	});
 }
 
-async function getSelectionsForConcludedRound(roundId: string) {
+function flagSharedRoundRatings<T extends { albumId: string }>(
+	selections: T[]
+) {
+	const seen = new Set<string>();
+	return selections.map((selection) => {
+		const sharesRoundRating = seen.has(selection.albumId);
+		seen.add(selection.albumId);
+		return { ...selection, sharesRoundRating };
+	});
+}
+
+function ratingsForAlbums(albumIds: string[]) {
+	return or(
+		inArray(ratings.selectionId, albumIds),
+		inArray(ratings.namedAlbumId, albumIds)
+	);
+}
+
+async function getSelectionsForConcludedRound(round: TrekRound) {
 	const selections = await db
 		.select({
 			id: albumSelections.id,
+			albumId: selectionAlbumId,
 			roundId: albumSelections.roundId,
 			userId: albumSelections.userId,
-			spotifyAlbumId: albumSelections.spotifyAlbumId,
-			albumName: albumSelections.albumName,
-			artistName: albumSelections.artistName,
-			releaseDate: albumSelections.releaseDate,
-			imageUrl: albumSelections.imageUrl,
-			externalUrl: albumSelections.externalUrl,
+			...selectionMetadata,
 			createdAt: albumSelections.createdAt,
 			userName: users.name,
 			userEmail: users.email,
@@ -1374,15 +1674,15 @@ async function getSelectionsForConcludedRound(roundId: string) {
 		})
 		.from(albumSelections)
 		.innerJoin(users, eq(albumSelections.userId, users.id))
-		.where(eq(albumSelections.roundId, roundId))
-		.orderBy(asc(albumSelections.createdAt));
+		.where(eq(albumSelections.roundId, round.id))
+		.orderBy(asc(albumSelections.createdAt), asc(albumSelections.id));
 
-	const selectionIds = selections.map((selection) => selection.id);
+	const albumIds = selections.map((selection) => selection.albumId);
 	const ratingRows =
-		selectionIds.length > 0
+		albumIds.length > 0
 			? await db
 					.select({
-						selectionId: ratings.selectionId,
+						albumId: ratingAlbumId,
 						userId: ratings.userId,
 						scoreTenth: ratings.scoreTenth,
 						note: ratings.note,
@@ -1392,13 +1692,28 @@ async function getSelectionsForConcludedRound(roundId: string) {
 					})
 					.from(ratings)
 					.innerJoin(users, eq(ratings.userId, users.id))
-					.where(inArray(ratings.selectionId, selectionIds))
+					.where(
+						and(
+							ratingsForAlbums(albumIds),
+							// A later round can collect new listeners' ratings for this album.
+							or(
+								isNotNull(ratings.selectionId),
+								eq(ratings.namedRoundId, round.id),
+								round.completedAt
+									? lte(ratings.createdAt, round.completedAt)
+									: undefined
+							),
+							round.namedRatingParticipantIds
+								? inArray(ratings.userId, round.namedRatingParticipantIds)
+								: undefined
+						)
+					)
 					.orderBy(asc(users.name), asc(users.email))
 			: [];
 
-	return selections.map((selection) => {
+	return flagSharedRoundRatings(selections).map((selection) => {
 		const selectionRatings = ratingRows.filter(
-			(rating) => rating.selectionId === selection.id
+			(rating) => rating.albumId === selection.albumId
 		);
 		const scoreTotal = selectionRatings.reduce(
 			(sum, rating) => sum + rating.scoreTenth,
@@ -1430,6 +1745,7 @@ async function getSelectionsForConcludedRound(roundId: string) {
 
 type AlbumSelection = {
 	id: string;
+	albumId: string;
 	roundId: string;
 	userId: string;
 	spotifyAlbumId: string | null;
@@ -1445,24 +1761,47 @@ type AlbumSelection = {
 	userEmail: string | null;
 };
 
+function getRatedAlbumPick() {
+	return db
+		.select({
+			id: albumSelections.id,
+			albumId: selectionAlbumId,
+			roundId: albumSelections.roundId,
+			userId: albumSelections.userId,
+			createdAt: albumSelections.createdAt,
+			...selectionMetadata
+		})
+		.from(albumSelections)
+		.where(
+			or(
+				eq(albumSelections.id, ratings.selectionId),
+				eq(albumSelections.namedAlbumId, ratings.namedAlbumId)
+			)
+		)
+		.orderBy(asc(albumSelections.createdAt), asc(albumSelections.id))
+		.limit(1)
+		.as('rated_album');
+}
+
 export async function getRankedAlbumsForUser(
 	userId: string,
 	{ limit, offset } = { limit: 10, offset: 0 },
 	trekId?: string
 ) {
 	try {
+		const album = getRatedAlbumPick();
 		const selections = await db
 			.select({
-				id: albumSelections.id,
-				roundId: albumSelections.roundId,
-				userId: albumSelections.userId,
-				spotifyAlbumId: albumSelections.spotifyAlbumId,
-				albumName: albumSelections.albumName,
-				artistName: albumSelections.artistName,
-				releaseDate: albumSelections.releaseDate,
-				imageUrl: albumSelections.imageUrl,
-				externalUrl: albumSelections.externalUrl,
-				createdAt: albumSelections.createdAt,
+				id: album.id,
+				roundId: album.roundId,
+				userId: album.userId,
+				spotifyAlbumId: album.spotifyAlbumId,
+				albumName: album.albumName,
+				artistName: album.artistName,
+				releaseDate: album.releaseDate,
+				imageUrl: album.imageUrl,
+				externalUrl: album.externalUrl,
+				createdAt: album.createdAt,
 				year: trekRounds.year,
 				trekId: trekRounds.trekId,
 				trekName: treks.name,
@@ -1477,20 +1816,16 @@ export async function getRankedAlbumsForUser(
 				roundStatus: trekRounds.status
 			})
 			.from(ratings)
-			.innerJoin(albumSelections, eq(albumSelections.id, ratings.selectionId))
-			.innerJoin(users, eq(albumSelections.userId, users.id))
-			.innerJoin(trekRounds, eq(albumSelections.roundId, trekRounds.id))
+			.innerJoinLateral(album, sql`true`)
+			.innerJoin(users, eq(album.userId, users.id))
+			.innerJoin(trekRounds, eq(album.roundId, trekRounds.id))
 			.innerJoin(treks, eq(trekRounds.trekId, treks.id))
 			.where(
 				trekId
 					? and(eq(ratings.userId, userId), eq(trekRounds.trekId, trekId))
 					: eq(ratings.userId, userId)
 			)
-			.orderBy(
-				desc(ratings.scoreTenth),
-				asc(albumSelections.createdAt),
-				asc(albumSelections.id)
-			)
+			.orderBy(desc(ratings.scoreTenth), asc(album.createdAt), asc(album.id))
 			.limit(limit)
 			.offset(offset);
 
@@ -1502,12 +1837,13 @@ export async function getRankedAlbumsForUser(
 }
 
 export async function getAlbumCountForUser(userId: string, trekId?: string) {
+	const album = getRatedAlbumPick();
 	const query = db.select({ count: count() }).from(ratings);
 
 	const rows = trekId
 		? await query
-				.innerJoin(albumSelections, eq(albumSelections.id, ratings.selectionId))
-				.innerJoin(trekRounds, eq(albumSelections.roundId, trekRounds.id))
+				.innerJoinLateral(album, sql`true`)
+				.innerJoin(trekRounds, eq(album.roundId, trekRounds.id))
 				.where(and(eq(ratings.userId, userId), eq(trekRounds.trekId, trekId)))
 		: await query.where(eq(ratings.userId, userId));
 	return rows[0]?.count ?? 0;
@@ -1515,7 +1851,7 @@ export async function getAlbumCountForUser(userId: string, trekId?: string) {
 
 export async function getAlbumCountForTrek(trekId: string) {
 	const selection = await db
-		.select({ count: count() })
+		.select({ count: countDistinct(selectionAlbumId) })
 		.from(albumSelections)
 		.innerJoin(trekRounds, eq(albumSelections.roundId, trekRounds.id))
 		.where(
@@ -1532,6 +1868,7 @@ export async function getRankedAlbumsForTrek(
 	const selections = await db
 		.select({
 			id: albumSelections.id,
+			albumId: selectionAlbumId,
 			roundId: albumSelections.roundId,
 			userId: albumSelections.userId,
 			spotifyAlbumId: albumSelections.spotifyAlbumId,
@@ -1552,9 +1889,16 @@ export async function getRankedAlbumsForTrek(
 		.where(
 			and(eq(trekRounds.trekId, trekId), eq(trekRounds.status, 'completed'))
 		)
-		.orderBy(asc(trekRounds.year), asc(albumSelections.createdAt));
+		.orderBy(
+			asc(trekRounds.year),
+			asc(albumSelections.createdAt),
+			asc(albumSelections.id)
+		);
 
-	const resolvedRanked = resolveRanking(selections);
+	const distinctAlbums = flagSharedRoundRatings(selections).filter(
+		(selection) => !selection.sharesRoundRating
+	);
+	const resolvedRanked = resolveRanking(distinctAlbums);
 
 	if (!limit) {
 		return resolvedRanked;
@@ -1564,27 +1908,27 @@ export async function getRankedAlbumsForTrek(
 }
 
 async function resolveRanking(selections: AlbumSelection[]) {
-	const selectionIds = selections.map((selection) => selection.id);
+	const albumIds = selections.map((selection) => selection.albumId);
 	const query = db
 		.select({
-			selectionId: ratings.selectionId,
+			albumId: ratingAlbumId,
 			scoreTenth: ratings.scoreTenth
 		})
 		.from(ratings)
-		.where(inArray(ratings.selectionId, selectionIds));
+		.where(ratingsForAlbums(albumIds));
 
-	const ratingRows = selectionIds.length > 0 ? await query : [];
-	const ratingsBySelection = new Map<string, number[]>();
+	const ratingRows = albumIds.length > 0 ? await query : [];
+	const ratingsByAlbum = new Map<string, number[]>();
 
 	for (const rating of ratingRows) {
-		const values = ratingsBySelection.get(rating.selectionId) ?? [];
+		const values = ratingsByAlbum.get(rating.albumId) ?? [];
 		values.push(rating.scoreTenth);
-		ratingsBySelection.set(rating.selectionId, values);
+		ratingsByAlbum.set(rating.albumId, values);
 	}
 
 	const sorted = selections
 		.map((selection) => {
-			const scoreValues = ratingsBySelection.get(selection.id) ?? [];
+			const scoreValues = ratingsByAlbum.get(selection.albumId) ?? [];
 			const scoreTotal = scoreValues.reduce((sum, score) => sum + score, 0);
 			const averageScoreTenth =
 				scoreValues.length > 0 ? scoreTotal / scoreValues.length : null;
@@ -1741,7 +2085,9 @@ export async function getRankedConcludedYearsForTrek(
 			: [];
 
 	for (const rating of ratingRows) {
-		const roundId = selectionRoundIds.get(rating.selectionId);
+		const roundId = rating.selectionId
+			? selectionRoundIds.get(rating.selectionId)
+			: undefined;
 		const stats = roundId ? statsByRound.get(roundId) : null;
 
 		if (stats) {
@@ -1845,8 +2191,8 @@ async function refreshRoundState(trekId: string, roundId: string) {
 	}
 }
 
-async function completeTrek(trekId: string) {
-	await db
+async function completeTrek(trekId: string, reader: DatabaseReader = db) {
+	await reader
 		.update(treks)
 		.set({
 			status: 'completed',
@@ -1924,8 +2270,8 @@ function getRatingParticipantIds(
 ) {
 	switch (trek.type) {
 		case 'years':
-		case 'named':
 			return undefined;
+		case 'named':
 		case 'curated':
 			return participants.map((participant) => participant.userId);
 	}
@@ -2057,21 +2403,127 @@ function cleanOptional(value: string | null | undefined) {
 	return cleaned ? cleaned : null;
 }
 
-type TrekTransaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
-
-async function lockCuratedTrek(tx: TrekTransaction, trekId: string) {
+async function lockTrek(tx: TrekTransaction, trekId: string) {
 	const [trek] = await tx
 		.select()
 		.from(treks)
 		.where(eq(treks.id, trekId))
 		.for('update');
-	if (!trek) throw error(404, 'Curated trek not found.');
+	if (!trek) {
+		throw error(404, 'Trek not found.');
+	}
+	return trek;
+}
+
+async function lockCuratedTrek(tx: TrekTransaction, trekId: string) {
+	const trek = await lockTrek(tx, trekId);
 	switch (trek.type) {
 		case 'curated':
 			return trek;
 		case 'years':
 		case 'named':
 			throw error(404, 'Curated trek not found.');
+	}
+}
+
+async function deleteUnusedNamedAlbum(tx: TrekTransaction, albumId: string) {
+	await tx
+		.delete(namedTrekAlbums)
+		.where(
+			and(
+				eq(namedTrekAlbums.id, albumId),
+				notExists(
+					tx
+						.select({ id: albumSelections.id })
+						.from(albumSelections)
+						.where(eq(albumSelections.namedAlbumId, albumId))
+				)
+			)
+		);
+}
+
+async function deleteNamedPick(
+	tx: TrekTransaction,
+	roundId: string,
+	userId: string
+) {
+	const [rating] = await tx
+		.select({ id: ratings.id })
+		.from(ratings)
+		.where(eq(ratings.namedRoundId, roundId))
+		.limit(1);
+	if (rating) {
+		throw new Error(
+			'Album selections are locked after ratings begin in this round.'
+		);
+	}
+	const [pick] = await tx
+		.delete(albumSelections)
+		.where(
+			and(
+				eq(albumSelections.roundId, roundId),
+				eq(albumSelections.userId, userId)
+			)
+		)
+		.returning({ namedAlbumId: albumSelections.namedAlbumId });
+	if (pick?.namedAlbumId) {
+		await deleteUnusedNamedAlbum(tx, pick.namedAlbumId);
+	}
+	return Boolean(pick);
+}
+
+/** Reuse ratings by album while still requiring one pick from every member. */
+async function refreshNamedRound(
+	tx: TrekTransaction,
+	trekId: string,
+	roundId: string
+) {
+	const [participants, picks] = await Promise.all([
+		tx
+			.select({ id: trekParticipants.userId })
+			.from(trekParticipants)
+			.where(eq(trekParticipants.trekId, trekId)),
+		tx
+			.select({ albumId: selectionAlbumId, userId: albumSelections.userId })
+			.from(albumSelections)
+			.where(eq(albumSelections.roundId, roundId))
+	]);
+	const participantIds = participants.map(({ id }) => id);
+	const pickers = new Set(picks.map(({ userId }) => userId));
+	let status: RoundStatus = 'selecting';
+	if (
+		participantIds.length > 0 &&
+		participantIds.every((id) => pickers.has(id))
+	) {
+		const albumIds = new Set(picks.map(({ albumId }) => albumId));
+		const [{ value: ratingCount }] = await tx
+			.select({ value: count() })
+			.from(ratings)
+			.where(
+				and(
+					inArray(ratings.namedAlbumId, [...albumIds]),
+					inArray(ratings.userId, participantIds)
+				)
+			);
+		status =
+			ratingCount === participantIds.length * albumIds.size
+				? 'completed'
+				: 'rating';
+	}
+	const completed = status === 'completed';
+	await tx
+		.update(trekRounds)
+		.set({
+			status,
+			completedAt: completed ? new Date() : null,
+			namedRatingParticipantIds: completed ? participantIds : null
+		})
+		.where(eq(trekRounds.id, roundId));
+	if (
+		completed &&
+		!(await getRounds(trekId, tx)).some((round) => round.status === 'pending')
+	) {
+		await completeTrek(trekId, tx);
 	}
 }
 
@@ -2190,8 +2642,11 @@ export async function getConcludedAlbumRoundDetail(input: {
 		case 'years':
 			throw error(404, 'Concluded album round not found.');
 	}
-	const selections = await getSelectionsForConcludedRound(round.id);
-	const scores = selections.flatMap((selection) =>
+	const selections = await getSelectionsForConcludedRound(round);
+	const distinctAlbums = selections.filter(
+		(selection) => !selection.sharesRoundRating
+	);
+	const scores = distinctAlbums.flatMap((selection) =>
 		selection.ratings.map((rating) => rating.scoreTenth)
 	);
 	return {
@@ -2199,7 +2654,7 @@ export async function getConcludedAlbumRoundDetail(input: {
 		round,
 		selections,
 		summary: {
-			albumCount: selections.length,
+			albumCount: distinctAlbums.length,
 			ratingCount: scores.length,
 			averageScore: scores.length
 				? formatScore(

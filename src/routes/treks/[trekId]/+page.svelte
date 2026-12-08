@@ -66,8 +66,23 @@
 	);
 	const isOwner = $derived(data.membership.role === 'owner');
 	const canDeleteSelection = $derived(
-		!isCurated && Boolean(data.mySelection) && data.progress.ratingCount === 0
+		!isCurated && Boolean(data.mySelection) && !data.progress.selectionsLocked
 	);
+	const duplicateAlbum = $derived(
+		form?.duplicateAlbum?.roundId === data.currentRound?.id
+			? form?.duplicateAlbum
+			: null
+	);
+	const manualDraft = $derived(
+		form?.albumDraft?.spotifyAlbumId ? null : form?.albumDraft
+	);
+	const matchReasons = {
+		spotify: 'Same Spotify album',
+		url: 'Same album link',
+		metadata: 'Same artist and title',
+		edition: 'Possible alternate edition',
+		typo: 'Similar artist and title'
+	};
 
 	async function copyInviteLink() {
 		await navigator.clipboard.writeText(
@@ -240,6 +255,11 @@
 												action="?/deleteSelection"
 												use:enhance
 											>
+												<input
+													type="hidden"
+													name="roundId"
+													value={data.currentRound.id}
+												/>
 												<button class="button danger small" type="submit">
 													<Trash2 size={15} />
 													<span>Delete pick</span>
@@ -249,6 +269,65 @@
 									</div>
 								</AlbumCard>
 							{:else}
+								{#if duplicateAlbum}
+									<form
+										class="notice alert stack"
+										method="post"
+										action="?/selectAlbum"
+										use:enhance
+									>
+										<input
+											type="hidden"
+											name="roundId"
+											value={duplicateAlbum.roundId}
+										/>
+										{#each Object.entries(duplicateAlbum.album) as [name, value] (name)}
+											<input type="hidden" {name} {value} />
+										{/each}
+										<h3>Possible duplicate</h3>
+										<p>
+											<strong>{duplicateAlbum.album.albumName}</strong> by {duplicateAlbum
+												.album.artistName}. Link this pick to reuse the existing
+											album’s ratings.
+										</p>
+										{#each duplicateAlbum.matches as match (match.albumId)}
+											<div class="album-actions">
+												<p>
+													<strong>{match.albumName}</strong> by {match.artistName}
+													{#if match.releaseDate}
+														· {match.releaseDate}{/if}
+													{#if match.roundName}
+														· {match.roundName}{/if}
+													<br />{matchReasons[match.reason]}
+												</p>
+												<button
+													class="button primary"
+													type="submit"
+													name="aliasAlbumId"
+													value={match.albumId}>Link to existing album</button
+												>
+											</div>
+										{/each}
+										<div class="album-actions">
+											<button
+												class="button"
+												type="submit"
+												name="duplicateDecision"
+												value="separate"
+											>
+												Add as separate album
+											</button>
+											<button
+												class="button ghost"
+												type="submit"
+												name="duplicateDecision"
+												value="choose-another"
+											>
+												Choose another album
+											</button>
+										</div>
+									</form>
+								{/if}
 								<div class="stack">
 									<div class="section-header">
 										<h3>Find an album</h3>
@@ -300,6 +379,11 @@
 													action="?/selectAlbum"
 													use:enhance
 												>
+													<input
+														type="hidden"
+														name="roundId"
+														value={data.currentRound.id}
+													/>
 													<input
 														type="hidden"
 														name="spotifyAlbumId"
@@ -362,15 +446,30 @@
 									action="?/selectAlbum"
 									use:enhance
 								>
+									<input
+										type="hidden"
+										name="roundId"
+										value={data.currentRound.id}
+									/>
 									<h3>Manual entry</h3>
 									<div class="two-col">
 										<div class="field">
 											<label for="albumName">Album</label>
-											<input id="albumName" name="albumName" required />
+											<input
+												id="albumName"
+												name="albumName"
+												value={manualDraft?.albumName ?? ''}
+												required
+											/>
 										</div>
 										<div class="field">
 											<label for="artistName">Artist</label>
-											<input id="artistName" name="artistName" required />
+											<input
+												id="artistName"
+												name="artistName"
+												value={manualDraft?.artistName ?? ''}
+												required
+											/>
 										</div>
 									</div>
 									<div class="two-col">
@@ -378,6 +477,7 @@
 											<label for="releaseDate">Release date</label>
 											<input
 												id="releaseDate"
+												value={manualDraft?.releaseDate ?? ''}
 												name="releaseDate"
 												placeholder={data.currentRound.year
 													? String(data.currentRound.year)
@@ -386,7 +486,12 @@
 										</div>
 										<div class="field">
 											<label for="externalUrl">Album link</label>
-											<input id="externalUrl" name="externalUrl" type="url" />
+											<input
+												id="externalUrl"
+												name="externalUrl"
+												type="url"
+												value={manualDraft?.externalUrl ?? ''}
+											/>
 										</div>
 									</div>
 									<button class="button primary" type="submit">
@@ -429,6 +534,11 @@
 													action="?/deleteSelection"
 													use:enhance
 												>
+													<input
+														type="hidden"
+														name="roundId"
+														value={data.currentRound.id}
+													/>
 													<button class="button danger small" type="submit">
 														<Trash2 size={15} />
 														<span>Delete pick</span>
@@ -438,45 +548,56 @@
 										</div>
 
 										{#snippet footer()}
-											<form
-												class="rating-form"
-												method="post"
-												action="?/rateAlbum"
-												use:enhance
-											>
-												<input
-													type="hidden"
-													name="selectionId"
-													value={selection.id}
-												/>
-												<div class="rating-row">
-													<div class="field">
-														<label for={`score-${selection.id}`}>Score</label>
-														<input
-															id={`score-${selection.id}`}
-															name="score"
-															type="number"
-															min="0"
-															max="5"
-															step="0.1"
-															value={selection.myRating?.displayScore ?? ''}
-															required
-														/>
+											{#if selection.sharesRoundRating}
+												<p class="footer-note">
+													Shares the rating for this album
+												</p>
+											{:else if selection.myRating?.isCarriedOver}
+												<p class="footer-note">
+													Your rating from an earlier round · {selection
+														.myRating.displayScore}
+												</p>
+											{:else}
+												<form
+													class="rating-form"
+													method="post"
+													action="?/rateAlbum"
+													use:enhance
+												>
+													<input
+														type="hidden"
+														name="selectionId"
+														value={selection.id}
+													/>
+													<div class="rating-row">
+														<div class="field">
+															<label for={`score-${selection.id}`}>Score</label>
+															<input
+																id={`score-${selection.id}`}
+																name="score"
+																type="number"
+																min="0"
+																max="5"
+																step="0.1"
+																value={selection.myRating?.displayScore ?? ''}
+																required
+															/>
+														</div>
+														<div class="field">
+															<label for={`note-${selection.id}`}>Note</label>
+															<input
+																id={`note-${selection.id}`}
+																name="note"
+																value={selection.myRating?.note ?? ''}
+															/>
+														</div>
+														<button class="button" type="submit">
+															<Star size={16} />
+															<span>Rate</span>
+														</button>
 													</div>
-													<div class="field">
-														<label for={`note-${selection.id}`}>Note</label>
-														<input
-															id={`note-${selection.id}`}
-															name="note"
-															value={selection.myRating?.note ?? ''}
-														/>
-													</div>
-													<button class="button" type="submit">
-														<Star size={16} />
-														<span>Rate</span>
-													</button>
-												</div>
-											</form>
+												</form>
+											{/if}
 										{/snippet}
 									</AlbumCard>
 								{/each}

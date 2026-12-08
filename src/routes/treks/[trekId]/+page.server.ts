@@ -32,18 +32,38 @@ export const actions: Actions = {
 		const userId = await requireUserId(event);
 		const trekId = requireTrekParam(event.params.trekId);
 		const formData = await event.request.formData();
+		const album = {
+			spotifyAlbumId: readString(formData, 'spotifyAlbumId'),
+			albumName: readString(formData, 'albumName'),
+			artistName: readString(formData, 'artistName'),
+			releaseDate: readString(formData, 'releaseDate'),
+			imageUrl: readString(formData, 'imageUrl'),
+			externalUrl: readString(formData, 'externalUrl')
+		};
+		const decision = readString(formData, 'duplicateDecision');
+		const aliasAlbumId = readString(formData, 'aliasAlbumId');
+		if (decision === 'choose-another') {
+			return { albumDraft: album };
+		}
 
 		try {
-			await selectAlbum(trekId, userId, {
-				spotifyAlbumId: readString(formData, 'spotifyAlbumId'),
-				albumName: readString(formData, 'albumName'),
-				artistName: readString(formData, 'artistName'),
-				releaseDate: readString(formData, 'releaseDate'),
-				imageUrl: readString(formData, 'imageUrl'),
-				externalUrl: readString(formData, 'externalUrl')
+			const result = await selectAlbum(trekId, userId, album, {
+				roundId: readString(formData, 'roundId'),
+				duplicate: aliasAlbumId
+					? { kind: 'link', albumId: aliasAlbumId }
+					: decision === 'separate'
+						? { kind: 'separate' }
+						: undefined
 			});
+			if (result) {
+				return fail(409, {
+					duplicateAlbum: { ...result, album },
+					albumDraft: album
+				});
+			}
 		} catch (selectError) {
 			return fail(400, {
+				albumDraft: album,
 				actionError:
 					selectError instanceof Error
 						? selectError.message
@@ -57,9 +77,14 @@ export const actions: Actions = {
 	deleteSelection: async (event) => {
 		const userId = await requireUserId(event);
 		const trekId = requireTrekParam(event.params.trekId);
+		const formData = await event.request.formData();
 
 		try {
-			await deleteOwnSelection({ trekId, userId });
+			await deleteOwnSelection({
+				trekId,
+				userId,
+				roundId: readString(formData, 'roundId')
+			});
 		} catch (deleteError) {
 			return fail(400, {
 				actionError:

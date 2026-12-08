@@ -60,6 +60,24 @@ before(async () => {
 			'utf8'
 		)
 	);
+	await pool.query(`
+		INSERT INTO trek (id, name, type, status, "inviteCode", "createdBy")
+			VALUES ('legacy-named', 'Legacy named', 'named', 'completed', 'named-invite', 'legacy-owner');
+		INSERT INTO trek_participant ("trekId", "userId", role)
+			VALUES ('legacy-named', 'legacy-owner', 'owner');
+		INSERT INTO trek_round (id, "trekId", position, name, status, "completedAt")
+			VALUES ('legacy-named-round', 'legacy-named', 1, 'Legacy round', 'completed', now());
+		INSERT INTO album_selection (id, "roundId", "userId", "albumName", "artistName")
+			VALUES ('legacy-named-pick', 'legacy-named-round', 'legacy-owner', 'Legacy album', 'Legacy artist');
+		INSERT INTO rating (id, "selectionId", "userId", "scoreTenth")
+			VALUES ('legacy-named-score', 'legacy-named-pick', 'legacy-owner', 45);
+	`);
+	await pool.query(
+		await readFile(
+			new URL('../drizzle/0005_named_round_album_aliases.sql', import.meta.url),
+			'utf8'
+		)
+	);
 	service = await import('../src/lib/server/trek-service.ts');
 	({ parseCuratedAlbums } = await import('../src/lib/curated-albums.ts'));
 	({ parseNamedRounds } = await import('../src/lib/named-rounds.ts'));
@@ -633,6 +651,219 @@ test('named rounds are pre-created and advance in list order', async () => {
 	await service.advanceTrek(id, owner);
 	detail = await service.getTrekDetail(id, owner);
 	assert.equal(detail.currentRound.name, 'Second theme');
+});
+
+test('named album migration preserves picks, ratings and rankings', async () => {
+	const trekId = 'legacy-named';
+	const userId = 'legacy-owner';
+	const detail = await service.getConcludedAlbumRoundDetail({
+		trekId,
+		userId,
+		roundId: 'legacy-named-round'
+	});
+	assert.equal(detail.selections[0].id, 'legacy-named-pick');
+	assert.equal(detail.summary.averageScore, '4.5');
+	assert.equal(detail.summary.ratingCount, 1);
+	assert.equal((await service.getRankedAlbumsForUser(userId))[0].rating, 45);
+	assert.equal(await service.getAlbumCountForTrek(trekId), 1);
+});
+
+test('named aliases preserve picks and reuse ratings once per round and once in Trek stats', async () => {
+	const owner = await user();
+	const friend = await user();
+	const id = await service.createTrek({
+		name: 'Top albums',
+		userId: owner,
+		type: 'named',
+		roundOrder: 'consecutive',
+		rounds: [{ name: '#10' }, { name: '#4' }, { name: '#1' }]
+	});
+	let detail = await service.getTrekDetail(id, owner);
+	await service.joinTrek(detail.trek.inviteCode, friend);
+
+	const album = {
+		albumName: 'Rainy Days',
+		artistName: 'The Trees',
+		externalUrl: 'https://example.com/albums/rainy-days?utm_source=one'
+	};
+	const alternate = {
+		albumName: 'Rainy Days (Deluxe Edition)',
+		artistName: 'The Trees',
+		externalUrl: 'https://example.com/albums/rainy-days?utm_source=two'
+	};
+
+	const submitted = await Promise.all([
+		service.selectAlbum(id, owner, album),
+		service.selectAlbum(id, friend, alternate)
+	]);
+	const warning = submitted.find(Boolean);
+	assert.equal(warning.matches.length, 1);
+	assert.equal(warning.matches[0].reason, 'url');
+	assert.equal(warning.matches[0].roundName, '#10');
+	assert.equal('userId' in warning.matches[0], false);
+	const [firstUser, duplicateUser] = submitted[0]
+		? [friend, owner]
+		: [owner, friend];
+	detail = await service.getTrekDetail(id, duplicateUser);
+	assert.equal(detail.progress.selectionCount, 1);
+	assert.deepEqual(detail.selections, []);
+	await service.selectAlbum(
+		id,
+		duplicateUser,
+		submitted[0] ? album : alternate,
+		{
+			roundId: warning.roundId,
+			duplicate: { kind: 'link', albumId: warning.matches[0].albumId }
+		}
+	);
+	const first = await service.getTrekDetail(id, owner);
+	assert.equal(first.progress.selectionCount, 2);
+	assert.equal(first.progress.requiredRatingCount, 2);
+	assert.equal(first.selections[0].userId, firstUser);
+	assert.equal(first.selections[1].sharesRoundRating, true);
+	await Promise.all([
+		rate(id, owner, first.selections[0].id, 50),
+		rate(id, friend, first.selections[0].id, 30)
+	]);
+	const firstResult = await service.getConcludedAlbumRoundDetail({
+		trekId: id,
+		userId: owner,
+		roundId: first.currentRound.id
+	});
+	assert.equal(firstResult.selections.length, 2);
+	assert.deepEqual(firstResult.summary, {
+		albumCount: 1,
+		ratingCount: 2,
+		averageScore: '4'
+	});
+
+	const late = await user();
+	await service.joinTrek(first.trek.inviteCode, late);
+	const second = await service.advanceTrek(id, owner);
+	for (const userId of [owner, friend, late]) {
+		const possible = await service.selectAlbum(id, userId, {
+			albumName: 'Rainy Dyas',
+			artistName: 'THE TREES'
+		});
+		assert.equal(
+			possible.matches[0].reason,
+			userId === owner ? 'typo' : 'metadata'
+		);
+		await service.selectAlbum(
+			id,
+			userId,
+			{
+				albumName: 'Rainy Dyas',
+				artistName: 'THE TREES'
+			},
+			{
+				roundId: second.id,
+				duplicate: { kind: 'link', albumId: possible.matches[0].albumId }
+			}
+		);
+	}
+	detail = await service.getTrekDetail(id, owner);
+	assert.equal(detail.progress.requiredRatingCount, 3);
+	assert.equal(detail.progress.ratingCount, 2);
+	assert.equal(detail.selections[0].myRating.isCarriedOver, true);
+	assert.equal(detail.selections[0].myRating.scoreTenth, 50);
+	await assert.rejects(
+		rate(id, owner, detail.selections[0].id, 20),
+		/earlier round/
+	);
+	await rate(id, late, detail.selections[0].id, 40);
+	assert.equal((await service.getTrekDetail(id, owner)).currentRound, null);
+	assert.deepEqual(
+		(
+			await service.getConcludedAlbumRoundDetail({
+				trekId: id,
+				userId: owner,
+				roundId: first.currentRound.id
+			})
+		).summary,
+		firstResult.summary
+	);
+	assert.deepEqual(
+		(
+			await service.getConcludedAlbumRoundDetail({
+				trekId: id,
+				userId: owner,
+				roundId: second.id
+			})
+		).summary,
+		{ albumCount: 1, ratingCount: 3, averageScore: '4' }
+	);
+	assert.equal(await service.getAlbumCountForTrek(id), 1);
+	assert.equal(await service.getAlbumCountForUser(owner, id), 1);
+	assert.equal((await service.getRankedAlbumsForTrek(id)).length, 1);
+	assert.equal((await service.getRankedAlbumsForUser(owner)).length, 1);
+	assert.equal((await service.getPersonalStats(owner)).ratedAlbums, 1);
+
+	const final = await service.advanceTrek(id, owner);
+	for (const userId of [owner, friend, late]) {
+		const possible = await service.selectAlbum(id, userId, album);
+		await service.selectAlbum(id, userId, album, {
+			roundId: final.id,
+			duplicate: { kind: 'link', albumId: possible.matches[0].albumId }
+		});
+	}
+	assert.equal(
+		(await service.getTrekDetail(id, owner)).trek.status,
+		'completed'
+	);
+});
+
+test('named picks can stay separate and survive deletion of the first matching pick', async () => {
+	const owner = await user();
+	const alias = await user();
+	const separate = await user();
+	const id = await service.createTrek({
+		name: 'Edit picks',
+		userId: owner,
+		type: 'named',
+		rounds: [{ name: '#1' }]
+	});
+	const { trek, currentRound } = await service.getTrekDetail(id, owner);
+	await service.joinTrek(trek.inviteCode, alias);
+	await service.joinTrek(trek.inviteCode, separate);
+	const album = { albumName: '21', artistName: 'Adele' };
+	await service.selectAlbum(id, owner, album);
+	const { matches } = await service.selectAlbum(id, alias, album);
+	await service.selectAlbum(id, alias, album, {
+		duplicate: { kind: 'link', albumId: matches[0].albumId }
+	});
+	await service.deleteOwnSelection({ trekId: id, userId: owner });
+	const possible = await service.selectAlbum(id, separate, album);
+	assert.equal(possible.matches[0].albumId, matches[0].albumId);
+	await service.selectAlbum(id, separate, album, {
+		duplicate: { kind: 'separate' }
+	});
+	// A one-character difference should not fuzzy-match these album titles.
+	assert.equal(
+		await service.selectAlbum(id, owner, { ...album, albumName: '25' }),
+		undefined
+	);
+	const detail = await service.getTrekDetail(id, owner);
+	assert.equal(detail.progress.requiredRatingCount, 9);
+	assert.equal(
+		new Set(detail.selections.map(({ albumId }) => albumId)).size,
+		3
+	);
+	for (const selection of detail.selections) {
+		for (const userId of [owner, alias, separate]) {
+			await rate(id, userId, selection.id);
+		}
+	}
+	assert.equal(
+		(
+			await service.getConcludedAlbumRoundDetail({
+				trekId: id,
+				userId: owner,
+				roundId: currentRound.id
+			})
+		).summary.albumCount,
+		3
+	);
 });
 
 test('a returning participant reuses earlier ratings and does not leave completed rounds open', async () => {

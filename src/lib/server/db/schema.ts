@@ -1,8 +1,9 @@
 import type { AdapterAccountType } from '@auth/core/adapters';
 import type { TrekType } from '$lib/trek-types';
-import { relations } from 'drizzle-orm';
+import { relations, sql } from 'drizzle-orm';
 import {
 	boolean,
+	check,
 	index,
 	integer,
 	pgTable,
@@ -217,7 +218,8 @@ export const trekRounds = pgTable(
 		curatedAlbumId: text('curatedAlbumId').references(() => curatedAlbums.id),
 		status: text('status').$type<RoundStatus>().notNull().default('selecting'),
 		createdAt: timestamp('createdAt', { mode: 'date' }).notNull().defaultNow(),
-		completedAt: timestamp('completedAt', { mode: 'date' })
+		completedAt: timestamp('completedAt', { mode: 'date' }),
+		namedRatingParticipantIds: text('namedRatingParticipantIds').array()
 	},
 	(round) => ({
 		curatedAlbumIdx: uniqueIndex('trek_round_curated_album_idx').on(
@@ -235,6 +237,22 @@ export const trekRounds = pgTable(
 	})
 ).enableRLS();
 
+/** A named Trek's album identity, independent of any participant's pick. */
+export const namedTrekAlbums = pgTable(
+	'named_trek_album',
+	{
+		id: text('id')
+			.primaryKey()
+			.$defaultFn(() => crypto.randomUUID()),
+		trekId: text('trekId')
+			.notNull()
+			.references(() => treks.id, { onDelete: 'cascade' })
+	},
+	(album) => ({
+		trekIdIdx: index('named_trek_album_trek_id_idx').on(album.trekId)
+	})
+).enableRLS();
+
 export const albumSelections = pgTable(
 	'album_selection',
 	{
@@ -247,6 +265,7 @@ export const albumSelections = pgTable(
 		userId: text('userId')
 			.notNull()
 			.references(() => users.id, { onDelete: 'cascade' }),
+		namedAlbumId: text('namedAlbumId').references(() => namedTrekAlbums.id),
 		spotifyAlbumId: text('spotifyAlbumId'),
 		albumName: text('albumName').notNull(),
 		artistName: text('artistName').notNull(),
@@ -261,7 +280,10 @@ export const albumSelections = pgTable(
 			selection.userId
 		),
 		roundIdIdx: index('album_selection_round_id_idx').on(selection.roundId),
-		userIdIdx: index('album_selection_user_id_idx').on(selection.userId)
+		userIdIdx: index('album_selection_user_id_idx').on(selection.userId),
+		namedAlbumIdIdx: index('album_selection_named_album_id_idx').on(
+			selection.namedAlbumId
+		)
 	})
 ).enableRLS();
 
@@ -271,9 +293,15 @@ export const ratings = pgTable(
 		id: text('id')
 			.primaryKey()
 			.$defaultFn(() => crypto.randomUUID()),
-		selectionId: text('selectionId')
-			.notNull()
-			.references(() => albumSelections.id, { onDelete: 'cascade' }),
+		selectionId: text('selectionId').references(() => albumSelections.id, {
+			onDelete: 'cascade'
+		}),
+		namedAlbumId: text('namedAlbumId').references(() => namedTrekAlbums.id, {
+			onDelete: 'cascade'
+		}),
+		namedRoundId: text('namedRoundId').references(() => trekRounds.id, {
+			onDelete: 'cascade'
+		}),
 		userId: text('userId')
 			.notNull()
 			.references(() => users.id, { onDelete: 'cascade' }),
@@ -288,7 +316,17 @@ export const ratings = pgTable(
 			rating.userId
 		),
 		selectionIdIdx: index('rating_selection_id_idx').on(rating.selectionId),
-		userIdIdx: index('rating_user_id_idx').on(rating.userId)
+		userIdIdx: index('rating_user_id_idx').on(rating.userId),
+		namedAlbumUserIdx: uniqueIndex('rating_named_album_user_idx').on(
+			rating.namedAlbumId,
+			rating.userId
+		),
+		namedRoundIdIdx: index('rating_named_round_id_idx').on(rating.namedRoundId),
+		albumTarget: check(
+			'rating_album_target',
+			sql`(${rating.selectionId} is not null and ${rating.namedAlbumId} is null and ${rating.namedRoundId} is null)
+				or (${rating.selectionId} is null and ${rating.namedAlbumId} is not null and ${rating.namedRoundId} is not null)`
+		)
 	})
 ).enableRLS();
 

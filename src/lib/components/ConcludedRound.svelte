@@ -70,10 +70,12 @@
 					<AlbumCard
 						album={selection}
 						pickedBy={{ name: selection.submittedBy, userId: selection.userId }}
-						score={{
-							value: selection.averageScore,
-							label: `${selection.ratingCount} rating${selection.ratingCount === 1 ? '' : 's'}`
-						}}
+						score={selection.sharesRoundRating
+							? undefined
+							: {
+									value: selection.averageScore,
+									label: `${selection.ratingCount} rating${selection.ratingCount === 1 ? '' : 's'}`
+								}}
 					>
 						{#if selection.externalUrl}
 							<a
@@ -88,30 +90,34 @@
 						{/if}
 
 						{#snippet footer()}
-							<div class="rating-breakdown">
-								{#each selection.ratings as rating (`${selection.id}-${rating.userId}`)}
-									<a
-										class="rating-item"
-										href={resolve('/user/[userId]', {
-											userId: rating.userId
-										})}
-									>
-										{#if rating.userImage}
-											<img class="avatar" src={rating.userImage} alt="" />
-										{:else}
-											<div class="avatar"></div>
-										{/if}
-										<div>
-											<strong>{rating.displayName}</strong>
-
-											{#if rating.note}
-												<p>{rating.note}</p>
+							{#if selection.sharesRoundRating}
+								<p class="footer-note">Shares the rating for this album</p>
+							{:else}
+								<div class="rating-breakdown">
+									{#each selection.ratings as rating (`${selection.id}-${rating.userId}`)}
+										<a
+											class="rating-item"
+											href={resolve('/user/[userId]', {
+												userId: rating.userId
+											})}
+										>
+											{#if rating.userImage}
+												<img class="avatar" src={rating.userImage} alt="" />
+											{:else}
+												<div class="avatar"></div>
 											{/if}
-										</div>
-										<span class="rating-score">{rating.displayScore}</span>
-									</a>
-								{/each}
-							</div>
+											<div>
+												<strong>{rating.displayName}</strong>
+
+												{#if rating.note}
+													<p>{rating.note}</p>
+												{/if}
+											</div>
+											<span class="rating-score">{rating.displayScore}</span>
+										</a>
+									{/each}
+								</div>
+							{/if}
 						{/snippet}
 					</AlbumCard>
 				{/each}
