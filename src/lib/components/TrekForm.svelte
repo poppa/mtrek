@@ -9,9 +9,11 @@
 	import { untrack } from 'svelte';
 	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
+	import { Textarea } from '$lib/components/ui/textarea';
 
 	type FormValues = {
 		name?: string;
+		description?: string;
 		type?: string;
 		roundOrder?: string;
 		secret?: string;
@@ -26,6 +28,7 @@
 		mode,
 		initialType = 'years',
 		initialName = 'Weekend deep cuts',
+		initialDescription,
 		initialRoundOrder = 'random',
 		initialSecret = false,
 		initialAlbums = [],
@@ -41,6 +44,7 @@
 		mode: 'create' | 'edit';
 		initialType?: TrekType;
 		initialName?: string;
+		initialDescription?: string | null;
 		initialRoundOrder?: 'random' | 'consecutive';
 		initialSecret?: boolean;
 		initialAlbums?: AlbumInput[];
@@ -98,6 +102,17 @@
 			autocomplete="off"
 			bind:value={name}
 			required
+		/>
+	</div>
+
+	<div class="field">
+		<label for="description">
+			Description <span class="footer-note">(optional)</span>
+		</label>
+		<Textarea
+			id="description"
+			name="description"
+			value={values?.description ?? initialDescription ?? ''}
 		/>
 	</div>
 

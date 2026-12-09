@@ -128,6 +128,7 @@ export const treks = pgTable(
 			.primaryKey()
 			.$defaultFn(() => crypto.randomUUID()),
 		name: text('name').notNull(),
+		description: text('description'),
 		type: text('type').$type<TrekType>().notNull().default('years'),
 		startYear: integer('startYear'),
 		endYear: integer('endYear'),

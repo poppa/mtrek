@@ -37,6 +37,9 @@
 					>
 					<span><Users size={16} /> {data.trek.status}</span>
 				</div>
+				{#if data.trek.description}
+					<p class="lead whitespace-pre-wrap">{data.trek.description}</p>
+				{/if}
 
 				<div class="margin-gutter-block-start">
 					{#if form?.joinError}

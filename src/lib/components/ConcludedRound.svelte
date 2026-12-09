@@ -110,7 +110,7 @@
 												<strong>{rating.displayName}</strong>
 
 												{#if rating.note}
-													<p>{rating.note}</p>
+													<p class="whitespace-pre-wrap">{rating.note}</p>
 												{/if}
 											</div>
 											<span class="rating-score">{rating.displayScore}</span>

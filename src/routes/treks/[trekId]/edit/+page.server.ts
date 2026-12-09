@@ -29,6 +29,9 @@ export const actions: Actions = {
 		const trekId = requireTrekParam(event.params.trekId);
 		const formData = await event.request.formData();
 		const name = readString(formData, 'name');
+		const descriptionValue = formData.get('description');
+		const description =
+			typeof descriptionValue === 'string' ? descriptionValue : undefined;
 		const roundOrder = readString(formData, 'roundOrder') || 'random';
 		const albums = readString(formData, 'albums');
 		const rounds = readString(formData, 'rounds');
@@ -70,7 +73,7 @@ export const actions: Actions = {
 						break;
 				}
 			}
-			await updateTrek({ trekId, userId, name, configuration });
+			await updateTrek({ trekId, userId, name, description, configuration });
 		} catch (updateError) {
 			return fail(400, {
 				updateError:
@@ -79,6 +82,7 @@ export const actions: Actions = {
 						: 'Could not update trek.',
 				values: {
 					name,
+					description,
 					roundOrder,
 					secret: String(secret),
 					albums,

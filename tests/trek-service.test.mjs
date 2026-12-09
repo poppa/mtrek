@@ -78,6 +78,12 @@ before(async () => {
 			'utf8'
 		)
 	);
+	await pool.query(
+		await readFile(
+			new URL('../drizzle/0006_trek_description.sql', import.meta.url),
+			'utf8'
+		)
+	);
 	service = await import('../src/lib/server/trek-service.ts');
 	({ parseCuratedAlbums } = await import('../src/lib/curated-albums.ts'));
 	({ parseNamedRounds } = await import('../src/lib/named-rounds.ts'));
@@ -126,6 +132,7 @@ test('migration preserves existing year-based Treks', async () => {
 		rows: [trek]
 	} = await pool.query('SELECT * FROM trek WHERE id = $1', ['legacy-trek']);
 	assert.equal(trek.type, 'years');
+	assert.equal(trek.description, null);
 	assert.equal(trek.secret, false);
 	assert.equal(trek.roundOrder, 'random');
 	assert.equal(trek.startYear, 1990);
@@ -317,10 +324,12 @@ test('secret curated albums are concealed from participants until revealed', asy
 
 test('owners can edit trek configuration before another participant joins', async () => {
 	const { id, owner, detail } = await curated(2);
-	const titleOnly = await service.updateTrek({
+	const description = 'Record store finds\nWeekends only';
+	const detailsOnly = await service.updateTrek({
 		trekId: id,
 		userId: owner,
-		name: 'Title without reset',
+		name: 'Updated details',
+		description: `  ${description}  `,
 		configuration: {
 			type: 'curated',
 			albums: detail.curatedAlbums,
@@ -328,11 +337,10 @@ test('owners can edit trek configuration before another participant joins', asyn
 			roundOrder: detail.trek.roundOrder
 		}
 	});
-	assert.equal(titleOnly.structureUpdated, false);
-	assert.equal(
-		(await service.getTrekDetail(id, owner)).selections[0].id,
-		detail.selections[0].id
-	);
+	assert.equal(detailsOnly.structureUpdated, false);
+	const withDescription = await service.getTrekDetail(id, owner);
+	assert.equal(withDescription.trek.description, description);
+	assert.equal(withDescription.selections[0].id, detail.selections[0].id);
 	await assert.rejects(
 		service.updateTrek({
 			trekId: id,
@@ -368,6 +376,7 @@ test('owners can edit trek configuration before another participant joins', asyn
 
 	const edited = await service.getTrekDetail(id, owner);
 	assert.equal(edited.trek.name, 'Edited curated trek');
+	assert.equal(edited.trek.description, description);
 	assert.equal(edited.trek.type, 'curated');
 	assert.equal(edited.trek.secret, true);
 	assert.equal(edited.trek.roundOrder, 'consecutive');
@@ -382,8 +391,8 @@ test('owners can edit trek configuration before another participant joins', asyn
 	assert.equal(edited.progress.ratingCount, 0);
 });
 
-test('after a participant joins trek edits only change the title', async () => {
-	const { id, owner, invite } = await curated(2);
+test('after a participant joins the owner can edit the name and description', async () => {
+	const { id, owner, invite, detail } = await curated(2);
 	const friend = await user();
 	await service.joinTrek(invite, friend);
 	const before = await service.getTrekEditData(id, owner);
@@ -396,7 +405,8 @@ test('after a participant joins trek edits only change the title', async () => {
 	const result = await service.updateTrek({
 		trekId: id,
 		userId: owner,
-		name: 'Title only',
+		name: 'Renamed trek',
+		description: 'Two albums to explore',
 		configuration: {
 			type: 'curated',
 			albums: [{ albumName: 'Should not appear', artistName: 'Nobody' }],
@@ -407,23 +417,42 @@ test('after a participant joins trek edits only change the title', async () => {
 	assert.equal(result.structureUpdated, false);
 
 	const after = await service.getTrekEditData(id, owner);
-	assert.equal(after.trek.name, 'Title only');
+	assert.equal(after.trek.name, 'Renamed trek');
+	assert.equal(after.trek.description, 'Two albums to explore');
 	assert.equal(after.trek.secret, before.trek.secret);
 	assert.equal(after.trek.roundOrder, before.trek.roundOrder);
 	assert.deepEqual(
 		after.albums.map((album) => album.albumName),
 		before.albums.map((album) => album.albumName)
 	);
+	await service.updateTrek({
+		trekId: id,
+		userId: owner,
+		name: after.trek.name,
+		description: '   '
+	});
+	const cleared = await service.getTrekDetail(id, friend);
+	assert.equal(cleared.trek.description, null);
+	assert.equal(cleared.currentRound.id, detail.currentRound.id);
 });
 
 test('year and named trek settings can be edited before participants join', async () => {
 	const owner = await user();
 	const yearsId = await service.createTrek({
 		name: 'Years',
+		description: '  Explore the early 2000s\nPick your favorites  ',
 		userId: owner,
 		startYear: 2000,
 		endYear: 2002
 	});
+	const createdYears = await service.getTrekDetail(yearsId, owner);
+	const invitation = await service.getTrekByInviteCode(
+		createdYears.trek.inviteCode
+	);
+	assert.equal(
+		invitation.description,
+		'Explore the early 2000s\nPick your favorites'
+	);
 	await service.updateTrek({
 		trekId: yearsId,
 		userId: owner,
@@ -451,6 +480,7 @@ test('year and named trek settings can be edited before participants join', asyn
 		trekId: namedId,
 		userId: owner,
 		name: 'Edited named',
+		description: 'An exploration in two parts',
 		configuration: {
 			type: 'named',
 			rounds: [
@@ -461,6 +491,7 @@ test('year and named trek settings can be edited before participants join', asyn
 		}
 	});
 	const named = await service.getTrekDetail(namedId, owner);
+	assert.equal(named.trek.description, 'An exploration in two parts');
 	assert.equal(named.currentRound.name, 'Opening');
 	assert.equal(named.currentRound.description, 'Start here');
 	assert.deepEqual(

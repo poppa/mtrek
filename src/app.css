@@ -653,7 +653,8 @@ option:disabled {
 
 .rating-row {
 	grid-template-columns: minmax(6rem, 0.35fr) minmax(0, 1fr) auto;
-	align-items: end;
+	gap: 1rem;
+	align-items: start;
 }
 
 .badge {
@@ -995,6 +996,11 @@ option:disabled {
 	text-decoration: underline;
 	text-decoration-color: color-mix(in oklch, currentColor 42%, transparent);
 	text-underline-offset: 0.2em;
+}
+
+.whitespace-pre-wrap {
+	line-height: 0.8;
+	margin-block-start: var(--gap);
 }
 
 .goto {

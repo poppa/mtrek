@@ -141,6 +141,7 @@
 	}
 
 	let manageTrekCollapsed = $state(true);
+	let expandedNoteSelectionId = $state<string>();
 </script>
 
 <svelte:head>
@@ -175,6 +176,9 @@
 						>{data.trek.status}</span
 					>
 				</div>
+				{#if data.trek.description}
+					<p class="lead whitespace-pre-wrap">{data.trek.description}</p>
+				{/if}
 			</div>
 
 			<button
@@ -595,11 +599,24 @@
 														</div>
 														<div class="field">
 															<label for={`note-${selection.id}`}>Note</label>
-															<input
+															<textarea
 																id={`note-${selection.id}`}
 																name="note"
+																rows="1"
+																class="rating-note"
+																class:expanded={expandedNoteSelectionId ===
+																	selection.id}
 																value={selection.myRating?.note ?? ''}
-															/>
+																onfocus={() =>
+																	(expandedNoteSelectionId = selection.id)}
+																onblur={(e) => {
+																	if (
+																		!e.currentTarget.value.trim() &&
+																		expandedNoteSelectionId === selection.id
+																	) {
+																		expandedNoteSelectionId = '';
+																	}
+																}}></textarea>
 														</div>
 														<button class="button" type="submit">
 															<Star size={16} />
@@ -1026,11 +1043,20 @@
 	.rating-row {
 		display: grid;
 		grid-template-columns: 4rem minmax(0, 1fr) auto;
-		gap: var(--gap);
-		align-items: end;
+		gap: var(--gutter);
+		align-items: start;
+
+		.button {
+			align-self: flex-end;
+		}
 
 		@container app (width < 600px) {
 			grid-template-columns: 1fr;
 		}
+	}
+
+	.rating-note:not(.expanded) {
+		min-height: 2.75rem;
+		resize: none;
 	}
 </style>

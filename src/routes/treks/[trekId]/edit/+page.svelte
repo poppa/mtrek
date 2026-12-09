@@ -33,11 +33,12 @@
 				{#if data.canEditStructure}
 					<p class="notice alert">
 						Changing the Trek structure resets its rounds, selections, and
-						ratings. Title-only changes preserve progress.
+						ratings. Changes to the name and description preserve progress.
 					</p>
 				{:else}
 					<p class="footer-note notice alert">
-						Only the title can be changed after another participant joins.
+						You can still change the name and description after another
+						participant joins.
 					</p>
 				{/if}
 				<TrekForm
@@ -45,6 +46,7 @@
 					mode="edit"
 					initialType={data.trek.type}
 					initialName={data.trek.name}
+					initialDescription={data.trek.description}
 					initialRoundOrder={data.trek.roundOrder}
 					initialSecret={data.trek.secret}
 					initialAlbums={data.albums}

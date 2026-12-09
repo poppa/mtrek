@@ -247,9 +247,11 @@ function parseNullableNumber(value: string | null | undefined) {
 	return Number(value);
 }
 
+/** Create a Trek and start its first round. */
 export async function createTrek(
 	input: {
 		name: string;
+		description?: string | null;
 		userId: string;
 		roundOrder?: 'random' | 'consecutive';
 	} & (
@@ -289,6 +291,7 @@ export async function createTrek(
 			.values({
 				id: trekId,
 				name,
+				description: input.description?.trim() || null,
 				type,
 				startYear,
 				endYear,
@@ -658,14 +661,25 @@ export async function getTrekEditData(trekId: string, userId: string) {
 	};
 }
 
+/** Update a Trek's details and apply any allowed changes to its structure. */
 export async function updateTrek(input: {
 	trekId: string;
 	userId: string;
 	name: string;
+	description?: string | null;
 	configuration?: TrekConfiguration;
 }) {
 	const name = input.name.trim();
-	if (!name) throw new Error('Trek title is required.');
+	if (!name) {
+		throw new Error('Trek title is required.');
+	}
+	const details = {
+		name,
+		description:
+			input.description === undefined
+				? undefined
+				: input.description?.trim() || null
+	};
 
 	return db.transaction(async (tx) => {
 		const [trek] = await tx
@@ -692,7 +706,7 @@ export async function updateTrek(input: {
 			.where(eq(trekParticipants.trekId, input.trekId));
 
 		if (!input.configuration || participantCount > 1) {
-			await tx.update(treks).set({ name }).where(eq(treks.id, input.trekId));
+			await tx.update(treks).set(details).where(eq(treks.id, input.trekId));
 			return { structureUpdated: false };
 		}
 		if (input.configuration.type !== trek.type) {
@@ -755,7 +769,7 @@ export async function updateTrek(input: {
 			}
 		}
 		if (!structureChanged) {
-			await tx.update(treks).set({ name }).where(eq(treks.id, trek.id));
+			await tx.update(treks).set(details).where(eq(treks.id, trek.id));
 			return { structureUpdated: false };
 		}
 
@@ -771,7 +785,7 @@ export async function updateTrek(input: {
 		const [updatedTrek] = await tx
 			.update(treks)
 			.set({
-				name,
+				...details,
 				startYear,
 				endYear,
 				secret,

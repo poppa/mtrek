@@ -22,6 +22,7 @@ export const actions: Actions = {
 		const userId = await requireUserId(event);
 		const formData = await event.request.formData();
 		const name = readString(formData, 'name');
+		const description = readString(formData, 'description');
 		const type = readString(formData, 'type') || 'years';
 		const roundOrder = readString(formData, 'roundOrder') || 'random';
 		const albums = readString(formData, 'albums');
@@ -38,6 +39,7 @@ export const actions: Actions = {
 				case 'years':
 					trekId = await createTrek({
 						name,
+						description,
 						startYear: parseBoundedYear(
 							formData.get('startYear'),
 							'Start year'
@@ -50,6 +52,7 @@ export const actions: Actions = {
 				case 'curated':
 					trekId = await createTrek({
 						name,
+						description,
 						userId,
 						type,
 						roundOrder,
@@ -60,6 +63,7 @@ export const actions: Actions = {
 				case 'named':
 					trekId = await createTrek({
 						name,
+						description,
 						userId,
 						type,
 						roundOrder,
@@ -75,6 +79,7 @@ export const actions: Actions = {
 						: 'Could not create trek.',
 				values: {
 					name,
+					description,
 					type,
 					roundOrder,
 					secret: String(secret),

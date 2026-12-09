@@ -43,6 +43,13 @@
 			"when": 1796762412461,
 			"tag": "0005_named_round_album_aliases",
 			"breakpoints": true
+		},
+		{
+			"idx": 6,
+			"version": "7",
+			"when": 1796806742785,
+			"tag": "0006_trek_description",
+			"breakpoints": true
 		}
 	]
 }
