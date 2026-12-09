@@ -999,7 +999,7 @@ option:disabled {
 }
 
 .whitespace-pre-wrap {
-	line-height: 0.8;
+	line-height: 1.2;
 	margin-block-start: var(--gap);
 }
 
