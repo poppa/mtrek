@@ -73,6 +73,14 @@
 			? form?.duplicateAlbum
 			: null
 	);
+	let duplicateNoticeHeading = $state<HTMLHeadingElement>();
+	$effect(() => {
+		if (duplicateAlbum && duplicateNoticeHeading) {
+			duplicateNoticeHeading.focus({ preventScroll: true });
+			duplicateNoticeHeading.scrollIntoView({ block: 'center' });
+		}
+	});
+
 	const manualDraft = $derived(
 		form?.albumDraft?.spotifyAlbumId ? null : form?.albumDraft
 	);
@@ -284,7 +292,9 @@
 										{#each Object.entries(duplicateAlbum.album) as [name, value] (name)}
 											<input type="hidden" {name} {value} />
 										{/each}
-										<h3>Possible duplicate</h3>
+										<h3 bind:this={duplicateNoticeHeading} tabindex="-1">
+											Possible duplicate
+										</h3>
 										<p>
 											<strong>{duplicateAlbum.album.albumName}</strong> by {duplicateAlbum
 												.album.artistName}. Link this pick to reuse the existing
