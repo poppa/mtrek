@@ -572,6 +572,8 @@
 														.myRating.displayScore}
 												</p>
 											{:else}
+												{@const savedScore =
+													selection.myRating?.displayScore ?? ''}
 												<form
 													class="rating-form"
 													method="post"
@@ -586,6 +588,7 @@
 													<div class="rating-row">
 														<div class="field">
 															<label for={`score-${selection.id}`}>Score</label>
+															<!-- Preserve the hydrated default so expanding the note keeps the draft score. -->
 															<input
 																id={`score-${selection.id}`}
 																name="score"
@@ -593,7 +596,8 @@
 																min="0"
 																max="5"
 																step="0.1"
-																value={selection.myRating?.displayScore ?? ''}
+																defaultValue={savedScore}
+																value={savedScore}
 																required
 															/>
 														</div>
