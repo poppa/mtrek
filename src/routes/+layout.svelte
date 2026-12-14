@@ -1,5 +1,6 @@
 <script lang="ts">
-	import { resolve } from '$app/paths';
+	import { asset, resolve } from '$app/paths';
+	import { page } from '$app/state';
 	import favicon from '$lib/assets/favicon.svg';
 	import ThemeToggle from '$lib/components/ThemeToggle.svelte';
 	import { Button } from '$lib/components/ui/button';
@@ -9,11 +10,17 @@
 	import '../app.css';
 	import { AppName } from '$lib/trek-types';
 
+	/** Description used by search engines and link previews. */
+	const SITE_DESCRIPTION =
+		'Explore albums together, rate every listen, and find the records that stay with you.';
 	const FLOATING_NAVBAR_SCROLL_THRESHOLD = 30;
 
 	let { children, data }: { children: Snippet; data: LayoutData } = $props();
 	let showFloatingNavbar = $state(false);
 	let themePreference = $state<'system' | 'light' | 'dark'>('system');
+	const previewImageUrl = $derived(
+		new URL(asset('/preview.png'), page.url).href
+	);
 
 	function updateNavbarVisibility(): void {
 		showFloatingNavbar = window.scrollY > FLOATING_NAVBAR_SCROLL_THRESHOLD;
@@ -27,9 +34,19 @@
 <svelte:head>
 	<link rel="icon" href="/favicon.ico?v=2" type="image/svg+xml" />
 	<link rel="alternate icon" href="/favicon.ico?v=2" />
+	<meta name="description" content={SITE_DESCRIPTION} />
+	<meta property="og:title" content={AppName} />
+	<meta property="og:site_name" content={AppName} />
+	<meta property="og:type" content="website" />
+	<meta property="og:description" content={SITE_DESCRIPTION} />
+	<meta property="og:url" content={page.url.origin + page.url.pathname} />
+	<meta property="og:image" content={previewImageUrl} />
+	<meta property="og:image:type" content="image/png" />
+	<meta property="og:image:width" content="1424" />
+	<meta property="og:image:height" content="719" />
 	<meta
-		name="description"
-		content="Explore albums together, rate every listen, and find the records that stay with you."
+		property="og:image:alt"
+		content="SoundTrek’s landing page reads “Listen wider. Rank together.” beside a vinyl record."
 	/>
 	<meta
 		name="theme-color"
