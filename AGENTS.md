@@ -45,3 +45,17 @@ TEST_DATABASE_URL=postgres://postgres:postgres@localhost:5432/postgres npm run t
 ## Local configuration
 
 Copy `.env.example` to `.env.dev` for local development. Never commit `.env` files, OAuth credentials, database URLs, or other secrets.
+
+## Agent skills
+
+### Issue tracker
+
+For reading or publishing issues and specs, use GitHub Issues in `poppa/mtrek`. See [issue tracker](docs/agents/issue-tracker.md).
+
+### Triage labels
+
+For triaging issues, use the [default label mapping](docs/agents/triage-labels.md).
+
+### Domain docs
+
+For domain terminology and architectural decisions, see the [single-context domain docs](docs/agents/domain.md).
