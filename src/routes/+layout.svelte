@@ -3,7 +3,7 @@
 	import favicon from '$lib/assets/favicon.svg';
 	import ThemeToggle from '$lib/components/ThemeToggle.svelte';
 	import { Button } from '$lib/components/ui/button';
-	import { House, UserRound } from '@lucide/svelte';
+	import { House, Search, UserRound } from '@lucide/svelte';
 	import { onMount, type Snippet } from 'svelte';
 	import type { LayoutData } from './$types';
 	import '../app.css';
@@ -71,6 +71,16 @@
 					>
 						<House aria-hidden="true" />
 						<span class="nav-label">Dashboard</span>
+					</Button>
+					<Button
+						href={resolve('/search')}
+						variant="ghost"
+						size="sm"
+						class="nav-button"
+						aria-label="Search"
+					>
+						<Search aria-hidden="true" />
+						<span class="nav-label">Search</span>
 					</Button>
 					<Button
 						href={resolve('/user/[userId]', { userId: data.session.user.id })}
