@@ -171,6 +171,30 @@ test('album search matches visible artist and title fragments and pages exact ma
 		['Kind of Blue (Live %_)']
 	);
 	assert.equal((await search('   ')).total, 0);
+
+	const otherTrekId = await service.createTrek({
+		name: 'Another Miles Davis Trek',
+		userId: listener,
+		type: 'curated',
+		albums: [{ albumName: 'Kind of Blue', artistName: 'Miles Davis' }]
+	});
+	const other = await service.getTrekDetail(otherTrekId, listener);
+	// Force a timestamp tie so neighboring pages also exercise the ordering tie-breaker.
+	await pool.query(
+		'UPDATE album_selection SET "createdAt" = $1 WHERE id = ANY($2)',
+		['2000-01-01', [original.selections[0].id, other.selections[0].id]]
+	);
+	const tiedFirst = await search('Kind of Blue', { page: 1, limit: 1 });
+	const tiedSecond = await search('Kind of Blue', { page: 2, limit: 1 });
+	assert.equal(tiedFirst.total, 3);
+	assert.deepEqual(
+		new Set([tiedFirst.albums[0].trekId, tiedSecond.albums[0].trekId]),
+		new Set([trekId, otherTrekId])
+	);
+	assert.equal(
+		(await search('Kind of Blue', { page: 1, limit: 1 })).albums[0].id,
+		tiedFirst.albums[0].id
+	);
 });
 
 test('album search can browse one Trek and scopes options and direct links to membership', async () => {
@@ -204,9 +228,59 @@ test('album search can browse one Trek and scopes options and direct links to me
 	);
 	assert.equal((await search(inaccessible, 'trek search')).total, 0);
 	assert.equal((await search('missing-trek')).total, 0);
+	assert.equal(
+		(
+			await service.searchAlbumPicks({
+				viewerId: listener,
+				trekId: first,
+				query: '',
+				page: 0,
+				limit: 1
+			})
+		).albums[0].trekId,
+		first
+	);
 	assert.deepEqual(
 		(await service.listAlbumSearchTreks(listener)).map((trek) => trek.id),
 		[first, second]
+	);
+});
+
+test('album search puts a replaced year-round pick ahead of older picks', async () => {
+	const owner = await user();
+	const friend = await user();
+	const trekId = await service.createTrek({
+		name: 'Search replacement test',
+		userId: owner,
+		startYear: 2000,
+		endYear: 2000
+	});
+	const { trek } = await service.getTrekDetail(trekId, owner);
+	await service.joinTrek(trek.inviteCode, friend);
+	await service.joinTrek(trek.inviteCode, await user());
+	await service.selectAlbum(trekId, owner, {
+		albumName: 'First',
+		artistName: 'Artist'
+	});
+	await service.selectAlbum(trekId, friend, {
+		albumName: 'Second',
+		artistName: 'Artist'
+	});
+	await service.selectAlbum(trekId, owner, {
+		albumName: 'Replacement',
+		artistName: 'Artist'
+	});
+
+	const result = await service.searchAlbumPicks({
+		viewerId: owner,
+		trekId,
+		query: '',
+		page: 1,
+		limit: 20
+	});
+	assert.deepEqual(
+		result.albums.map((album) => album.albumName),
+		['Replacement', 'Second']
 	);
 });
 
@@ -982,14 +1056,23 @@ test('named aliases preserve picks and reuse ratings once per round and once in 
 	);
 	assert.equal((await search(owner, 'rainy')).total, 2);
 	assert.deepEqual(
-		new Set(
-			(await search(late, 'rainy', owner)).albums.map((album) => album.roundId)
+		new Map(
+			(await search(late, 'rainy', owner)).albums.map((album) => [
+				album.roundId,
+				album.displayScore
+			])
 		),
-		new Set([first.currentRound.id, second.id])
+		new Map([
+			[first.currentRound.id, '5'],
+			[second.id, '5']
+		])
 	);
 	assert.deepEqual(
-		(await search(owner, 'rainy', late)).albums.map((album) => album.roundId),
-		[second.id]
+		(await search(owner, 'rainy', late)).albums.map((album) => [
+			album.roundId,
+			album.displayScore
+		]),
+		[[second.id, '4']]
 	);
 	assert.equal(await service.getAlbumCountForTrek(id), 1);
 	assert.equal(await service.getAlbumCountForUser(owner, id), 1);

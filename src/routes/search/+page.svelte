@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
+	import { page } from '$app/state';
 	import AlbumCard from '$lib/components/AlbumCard.svelte';
 	import PageNav from '$lib/components/PageNav.svelte';
 	import { AppName } from '$lib/trek-types';
@@ -21,7 +22,9 @@
 			<div class="panel-body search-fields">
 				<div class="field">
 					<label for="album-query">Artist or album</label>
-					<input type="search" id="album-query" name="q" value={data.query} />
+					{#key page.url.search}
+						<input type="search" id="album-query" name="q" value={data.query} />
+					{/key}
 				</div>
 				<div class="field">
 					<label for="trek-filter">Trek</label>
@@ -58,13 +61,13 @@
 					</select>
 				</div>
 				<button class="button primary" type="submit">
-					<Search size={16} aria-hidden="true" />
+					<Search class="size-4" aria-hidden="true" />
 					Search
 				</button>
 			</div>
 		</form>
 
-		{#if !data.query && !data.trekId && !data.ratedById}
+		{#if !data.hasCriteria}
 			<p class="muted">Enter an artist or album name, or choose a filter.</p>
 		{:else if data.total === 0}
 			<p class="empty alert">No albums match your search.</p>
@@ -102,9 +105,9 @@
 					</AlbumCard>
 				{/each}
 			</div>
-			{#if data.pageNav.items.length > 1}
+			{#if data.navigation && data.navigation.items.length > 1}
 				<PageNav
-					nav={data.pageNav}
+					nav={data.navigation}
 					path="/search"
 					pathArgs={undefined}
 					query={{

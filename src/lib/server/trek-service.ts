@@ -5,6 +5,7 @@ import { rankByScore } from '$lib/ranking';
 import type { SimpleAlbum } from '$lib/dbtypes';
 import { findAlbumMatches } from '$lib/server/album-matching';
 import { db } from '$lib/server/db';
+import { pageNav } from '$lib/utils';
 import {
 	albumSelections,
 	curatedAlbums,
@@ -275,7 +276,7 @@ export async function searchAlbumPicks({
 }) {
 	const searchText = query.trim();
 	if (!searchText && !trekId && !ratedById) {
-		return { albums: [], total: 0 };
+		return { albums: [], total: 0, hasCriteria: false, navigation: undefined };
 	}
 
 	const picks = getAlbumSearchScope(viewerId, trekId);
@@ -332,11 +333,14 @@ export async function searchAlbumPicks({
 
 	const [{ total }] = await db.select({ total: count() }).from(matches);
 	if (total === 0) {
-		return { albums: [], total };
+		return { albums: [], total, hasCriteria: true, navigation: undefined };
 	}
 
-	const lastPage = Math.ceil(total / limit);
-	const offset = (Math.min(page, lastPage) - 1) * limit;
+	const navigation = pageNav({
+		page: Number.isSafeInteger(page) ? page : 1,
+		limit,
+		total
+	});
 	const albums = await db
 		.select({
 			id: matches.id,
@@ -355,13 +359,15 @@ export async function searchAlbumPicks({
 		.from(matches)
 		.orderBy(desc(matches.exactMatch), desc(matches.createdAt), asc(matches.id))
 		.limit(limit)
-		.offset(offset);
+		.offset(navigation.current?.offset ?? 0);
 	return {
 		albums: albums.map(({ scoreTenth, ...album }) => ({
 			...album,
 			displayScore: formatScore(scoreTenth)
 		})),
-		total
+		total,
+		hasCriteria: true,
+		navigation
 	};
 }
 
@@ -1202,6 +1208,7 @@ export async function selectAlbum(
 		imageUrl: cleanOptional(input.imageUrl),
 		externalUrl: cleanOptional(input.externalUrl)
 	};
+	const pickedAt = sql`timezone('UTC', clock_timestamp())`;
 
 	if (trek?.type === 'named') {
 		return db.transaction(async (tx) => {
@@ -1289,7 +1296,6 @@ export async function selectAlbum(
 				namedAlbumId = created.id;
 			}
 			const values = { ...album, namedAlbumId };
-			const pickedAt = sql`timezone('UTC', clock_timestamp())`;
 			await tx
 				.insert(albumSelections)
 				.values({ ...values, roundId: round.id, userId, createdAt: pickedAt })
@@ -1323,10 +1329,18 @@ export async function selectAlbum(
 
 	await db
 		.insert(albumSelections)
-		.values({ ...album, roundId: round.id, userId })
+		.values({ ...album, roundId: round.id, userId, createdAt: pickedAt })
 		.onConflictDoUpdate({
 			target: [albumSelections.roundId, albumSelections.userId],
-			set: album
+			set: {
+				...album,
+				createdAt: sql`case
+					when (lower(${albumSelections.albumName}), lower(${albumSelections.artistName}), ${albumSelections.spotifyAlbumId})
+						is distinct from (lower(${album.albumName}), lower(${album.artistName}), ${album.spotifyAlbumId})
+					then ${pickedAt}
+					else ${albumSelections.createdAt}
+				end`
+			}
 		});
 
 	await refreshRoundState(trekId, round.id);

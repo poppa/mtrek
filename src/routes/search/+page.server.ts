@@ -4,9 +4,9 @@ import {
 	listAlbumSearchTreks,
 	searchAlbumPicks
 } from '$lib/server/trek-service';
-import { pageNav } from '$lib/utils';
 import type { PageServerLoad } from './$types';
 
+/** Number of album picks shown on each results page. */
 const SEARCH_RESULTS_PER_PAGE = 20;
 
 /** Loads album search results for the current listener. */
@@ -15,12 +15,8 @@ export const load: PageServerLoad = async (event) => {
 	const query = event.url.searchParams.get('q')?.trim() ?? '';
 	const trekId = event.url.searchParams.get('trekId') || undefined;
 	const ratedById = event.url.searchParams.get('ratedBy') || undefined;
-	const requestedPage = Number(event.url.searchParams.get('page') ?? 1);
-	const page =
-		Number.isSafeInteger(requestedPage) && requestedPage > 0
-			? requestedPage
-			: 1;
-	const [treks, listeners, { albums, total }] = await Promise.all([
+	const page = Number(event.url.searchParams.get('page') ?? 1);
+	const [treks, listeners, results] = await Promise.all([
 		listAlbumSearchTreks(viewerId),
 		listAlbumSearchListeners(viewerId, trekId),
 		searchAlbumPicks({
@@ -39,8 +35,6 @@ export const load: PageServerLoad = async (event) => {
 		treks,
 		ratedById,
 		listeners,
-		albums,
-		total,
-		pageNav: pageNav({ page, limit: SEARCH_RESULTS_PER_PAGE, total })
+		...results
 	};
 };
