@@ -26,10 +26,13 @@ import {
 	eq,
 	inArray,
 	isNotNull,
+	isNull,
 	lte,
+	ne,
 	notExists,
 	or,
-	sql
+	sql,
+	type SQLWrapper
 } from 'drizzle-orm';
 
 type Trek = typeof treks.$inferSelect;
@@ -155,6 +158,211 @@ export async function listTreksForUser(userId: string) {
 			};
 		})
 	);
+}
+
+/** Lists the listener's Trek choices for album search. */
+export async function listAlbumSearchTreks(viewerId: string) {
+	return db
+		.select({ id: treks.id, name: treks.name })
+		.from(trekParticipants)
+		.innerJoin(treks, eq(treks.id, trekParticipants.trekId))
+		.where(eq(trekParticipants.userId, viewerId))
+		.orderBy(asc(treks.name), asc(treks.id));
+}
+
+function getAlbumSearchScope(viewerId: string, trekId?: string) {
+	return db
+		.select({
+			id: albumSelections.id,
+			albumId: selectionAlbumId.as('album_id'),
+			namedAlbumId: albumSelections.namedAlbumId,
+			albumName: albumSelections.albumName,
+			artistName: albumSelections.artistName,
+			imageUrl: albumSelections.imageUrl,
+			createdAt: albumSelections.createdAt,
+			trekId: trekRounds.trekId,
+			trekName: sql<string>`${treks.name}`.as('trek_name'),
+			roundId: albumSelections.roundId,
+			roundYear: trekRounds.year,
+			roundName: trekRounds.name,
+			roundPosition: trekRounds.position,
+			roundStatus: trekRounds.status,
+			completedAt: trekRounds.completedAt,
+			ratingParticipantIds: trekRounds.namedRatingParticipantIds
+		})
+		.from(albumSelections)
+		.innerJoin(trekRounds, eq(trekRounds.id, albumSelections.roundId))
+		.innerJoin(treks, eq(treks.id, trekRounds.trekId))
+		.innerJoin(
+			trekParticipants,
+			and(
+				eq(trekParticipants.trekId, treks.id),
+				eq(trekParticipants.userId, viewerId)
+			)
+		)
+		.where(
+			and(
+				trekId ? eq(trekRounds.trekId, trekId) : undefined,
+				or(
+					inArray(trekRounds.status, ['rating', 'completed']),
+					and(
+						eq(trekRounds.status, 'selecting'),
+						or(ne(treks.type, 'named'), eq(albumSelections.userId, viewerId))
+					)
+				)
+			)
+		)
+		.as('visible_picks');
+}
+
+function isSearchableRating(
+	pick: ReturnType<typeof getAlbumSearchScope>,
+	viewerId: string
+) {
+	return and(
+		or(
+			eq(ratings.selectionId, pick.id),
+			eq(ratings.namedAlbumId, pick.namedAlbumId)
+		),
+		or(
+			and(eq(pick.roundStatus, 'rating'), eq(ratings.userId, viewerId)),
+			and(
+				eq(pick.roundStatus, 'completed'),
+				ratingCountsInConcludedRound(
+					pick.roundId,
+					pick.completedAt,
+					pick.ratingParticipantIds
+				)
+			)
+		)
+	);
+}
+
+/** Lists people with searchable ratings in the viewer's selected Trek scope. */
+export async function listAlbumSearchListeners(
+	viewerId: string,
+	trekId?: string
+) {
+	const picks = getAlbumSearchScope(viewerId, trekId);
+	const listeners = await db
+		.selectDistinct({ id: users.id, name: users.name, email: users.email })
+		.from(picks)
+		.innerJoin(ratings, isSearchableRating(picks, viewerId))
+		.innerJoin(users, eq(users.id, ratings.userId))
+		.orderBy(asc(users.name), asc(users.email), asc(users.id));
+
+	return listeners.map(({ id, name, email }) => ({
+		id,
+		name: getProviderName({ name, email })
+	}));
+}
+
+/** Finds visible album picks in a listener's Treks, grouped by album within each round. */
+export async function searchAlbumPicks({
+	viewerId,
+	query,
+	trekId,
+	ratedById,
+	page,
+	limit
+}: {
+	viewerId: string;
+	query: string;
+	trekId?: string;
+	ratedById?: string;
+	page: number;
+	limit: number;
+}) {
+	const searchText = query.trim();
+	if (!searchText && !trekId && !ratedById) {
+		return { albums: [], total: 0 };
+	}
+
+	const picks = getAlbumSearchScope(viewerId, trekId);
+	const termMatches = searchText
+		.split(/\s+/)
+		.filter(Boolean)
+		.map((term) =>
+			or(
+				sql`strpos(lower(${picks.albumName}), lower(${term})) > 0`,
+				sql`strpos(lower(${picks.artistName}), lower(${term})) > 0`
+			)
+		);
+	const exactMatch = searchText
+		? sql<number>`case when lower(${picks.albumName}) = lower(${searchText})
+			or lower(${picks.artistName}) = lower(${searchText}) then 1 else 0 end`
+		: sql<number>`0::integer`;
+	const score = ratedById
+		? sql<number | null>`${ratings.scoreTenth}`
+		: sql<null>`null`;
+	const matchingPicks = db
+		.selectDistinctOn([picks.roundId, picks.albumId], {
+			id: picks.id,
+			albumName: picks.albumName,
+			artistName: picks.artistName,
+			imageUrl: picks.imageUrl,
+			createdAt: picks.createdAt,
+			trekId: picks.trekId,
+			trekName: picks.trekName,
+			roundId: picks.roundId,
+			roundYear: picks.roundYear,
+			roundName: picks.roundName,
+			roundPosition: picks.roundPosition,
+			roundStatus: picks.roundStatus,
+			scoreTenth: score.as('score_tenth'),
+			exactMatch: exactMatch.as('exact_match')
+		})
+		.from(picks);
+	const ratedPicks = ratedById
+		? matchingPicks.innerJoin(
+				ratings,
+				and(eq(ratings.userId, ratedById), isSearchableRating(picks, viewerId))
+			)
+		: matchingPicks;
+	const matches = ratedPicks
+		.where(and(...termMatches))
+		.orderBy(
+			asc(picks.roundId),
+			asc(picks.albumId),
+			desc(exactMatch),
+			desc(picks.createdAt),
+			asc(picks.id)
+		)
+		.as('matching_picks');
+
+	const [{ total }] = await db.select({ total: count() }).from(matches);
+	if (total === 0) {
+		return { albums: [], total };
+	}
+
+	const lastPage = Math.ceil(total / limit);
+	const offset = (Math.min(page, lastPage) - 1) * limit;
+	const albums = await db
+		.select({
+			id: matches.id,
+			albumName: matches.albumName,
+			artistName: matches.artistName,
+			imageUrl: matches.imageUrl,
+			trekId: matches.trekId,
+			trekName: matches.trekName,
+			roundId: matches.roundId,
+			roundYear: matches.roundYear,
+			roundName: matches.roundName,
+			roundPosition: matches.roundPosition,
+			roundStatus: matches.roundStatus,
+			scoreTenth: matches.scoreTenth
+		})
+		.from(matches)
+		.orderBy(desc(matches.exactMatch), desc(matches.createdAt), asc(matches.id))
+		.limit(limit)
+		.offset(offset);
+	return {
+		albums: albums.map(({ scoreTenth, ...album }) => ({
+			...album,
+			displayScore: formatScore(scoreTenth)
+		})),
+		total
+	};
 }
 
 /**
@@ -1673,6 +1881,29 @@ function ratingsForAlbums(albumIds: string[]) {
 	);
 }
 
+function ratingCountsInConcludedRound(
+	roundId: string | SQLWrapper,
+	completedAt: Date | null | SQLWrapper,
+	participantIds: string[] | null | SQLWrapper
+) {
+	return and(
+		// A later round can collect new listeners' ratings for this album.
+		or(
+			isNotNull(ratings.selectionId),
+			eq(ratings.namedRoundId, roundId),
+			completedAt ? lte(ratings.createdAt, completedAt) : undefined
+		),
+		participantIds === null
+			? undefined
+			: Array.isArray(participantIds)
+				? inArray(ratings.userId, participantIds)
+				: or(
+						isNull(participantIds),
+						sql`${ratings.userId} = any(${participantIds})`
+					)
+	);
+}
+
 async function getSelectionsForConcludedRound(round: TrekRound) {
 	const selections = await db
 		.select({
@@ -1709,17 +1940,11 @@ async function getSelectionsForConcludedRound(round: TrekRound) {
 					.where(
 						and(
 							ratingsForAlbums(albumIds),
-							// A later round can collect new listeners' ratings for this album.
-							or(
-								isNotNull(ratings.selectionId),
-								eq(ratings.namedRoundId, round.id),
-								round.completedAt
-									? lte(ratings.createdAt, round.completedAt)
-									: undefined
-							),
-							round.namedRatingParticipantIds
-								? inArray(ratings.userId, round.namedRatingParticipantIds)
-								: undefined
+							ratingCountsInConcludedRound(
+								round.id,
+								round.completedAt,
+								round.namedRatingParticipantIds
+							)
 						)
 					)
 					.orderBy(asc(users.name), asc(users.email))
