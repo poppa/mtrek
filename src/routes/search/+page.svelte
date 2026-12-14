@@ -44,16 +44,16 @@
 					</select>
 				</div>
 				<div class="field">
-					<label for="listener-filter">Rated by</label>
+					<label for="listener-filter">Added by</label>
 					<select
 						id="listener-filter"
-						name="ratedBy"
-						value={data.ratedById ?? ''}
+						name="addedBy"
+						value={data.addedById ?? ''}
 						onchange={(event) => event.currentTarget.form?.requestSubmit()}
 					>
 						<option value="">All listeners</option>
-						{#if data.ratedById && !data.listeners.some((listener) => listener.id === data.ratedById)}
-							<option value={data.ratedById}>Unavailable listener</option>
+						{#if data.addedById && !data.listeners.some((listener) => listener.id === data.addedById)}
+							<option value={data.addedById}>Unavailable listener</option>
 						{/if}
 						{#each data.listeners as listener (listener.id)}
 							<option value={listener.id}>{listener.name}</option>
@@ -91,12 +91,7 @@
 										year: String(album.roundYear)
 									})
 							: resolve('/treks/[trekId]', { trekId: album.trekId })}
-					<AlbumCard
-						{album}
-						score={album.displayScore === null
-							? undefined
-							: { value: album.displayScore, label: 'Score' }}
-					>
+					<AlbumCard {album}>
 						{#snippet footer()}
 							<a class="muted underline" {href}
 								>{album.trekName} · {roundLabel}</a
@@ -113,7 +108,7 @@
 					query={{
 						q: data.query || undefined,
 						trekId: data.trekId,
-						ratedBy: data.ratedById
+						addedBy: data.addedById
 					}}
 				/>
 			{/if}

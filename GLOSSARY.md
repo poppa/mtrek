@@ -20,13 +20,17 @@ A completed **Round** whose picks and ratings are part of the **Trek** history.
 
 An album entered into a **Round** for rating. A participant submits it in a year or named round, or the **Trek** draws it from its curated list.
 
+**Added by**
+
+The listener credited with an **Album pick**. For a drawn curated album, the pick is credited to the **Trek** creator.
+
 **Linked picks**
 
 **Album picks** in a named **Trek** that share the same album identity and **Ratings**. They can come from different listeners or different **Rounds**.
 
 **Rating**
 
-A listener’s score and optional note for an album in a **Trek**. **Rated by** refers to the listener who gave the score.
+A listener’s score and optional note for an album in a **Trek**.
 
 **Carried-over rating**
 

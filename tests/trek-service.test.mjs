@@ -284,56 +284,38 @@ test('album search puts a replaced year-round pick ahead of older picks', async 
 	);
 });
 
-test('album search reveals other listeners’ scores after the round concludes', async () => {
+test('album search filters by who added a pick independently of who rated it', async () => {
 	const { id, owner, invite, detail } = await curated(1);
-	const friend = await user();
-	const third = await user();
-	await service.joinTrek(invite, friend);
-	await service.joinTrek(invite, third);
-	const selectionId = detail.selections[0].id;
-	await rate(id, friend, selectionId, 0);
-	await rate(id, owner, selectionId, 41);
+	const listener = await user();
+	await service.joinTrek(invite, listener);
 
-	const search = (ratedById, query = '') =>
+	const search = (addedById, query = '', trekId = id) =>
 		service.searchAlbumPicks({
-			viewerId: owner,
-			trekId: id,
-			ratedById,
+			viewerId: listener,
+			trekId,
+			addedById,
 			query,
 			page: 1,
 			limit: 20
 		});
-	assert.equal((await search(friend)).total, 0);
-	assert.equal((await search(owner)).albums[0].displayScore, '4.1');
+	const visible = await search(owner);
+	assert.equal(visible.total, 1);
+	assert.equal(visible.albums[0].albumName, detail.selections[0].albumName);
+	assert.equal(visible.albums[0].roundStatus, 'rating');
+	await rate(id, listener, detail.selections[0].id);
+	assert.equal((await search(listener)).total, 0);
+	assert.equal((await search(owner, 'album artist')).total, 1);
+	assert.equal((await search(owner, 'no match')).total, 0);
+	assert.equal((await search('missing-listener')).total, 0);
+	assert.equal((await search(owner, '', 'missing-trek')).total, 0);
 	assert.deepEqual(
-		(await service.listAlbumSearchListeners(owner, id)).map(
+		(await service.listAlbumSearchListeners(listener, id)).map(
 			(listener) => listener.id
 		),
 		[owner]
 	);
-	await rate(id, third, selectionId);
-	await service.removeParticipant({
-		trekId: id,
-		ownerId: owner,
-		participantId: friend
-	});
-
-	const visible = await search(friend, 'album artist');
-	assert.equal(visible.total, 1);
-	assert.equal(visible.albums[0].displayScore, '0');
-	assert.equal(visible.albums[0].roundStatus, 'completed');
-	assert.equal((await search(friend, 'no match')).total, 0);
-	assert.equal((await search('missing-listener')).total, 0);
 	assert.deepEqual(
-		new Set(
-			(await service.listAlbumSearchListeners(owner, id)).map(
-				(listener) => listener.id
-			)
-		),
-		new Set([owner, friend, third])
-	);
-	assert.deepEqual(
-		await service.listAlbumSearchListeners(owner, 'missing-trek'),
+		await service.listAlbumSearchListeners(listener, 'missing-trek'),
 		[]
 	);
 });
@@ -949,15 +931,20 @@ test('named aliases preserve picks and reuse ratings once per round and once in 
 	detail = await service.getTrekDetail(id, duplicateUser);
 	assert.equal(detail.progress.selectionCount, 1);
 	assert.deepEqual(detail.selections, []);
-	const search = (viewerId, query, ratedById) =>
+	const search = (viewerId, query, addedById) =>
 		service.searchAlbumPicks({
 			viewerId,
 			query,
-			ratedById,
+			addedById,
 			page: 1,
 			limit: 20
 		});
 	assert.equal((await search(duplicateUser, 'rainy')).total, 0);
+	assert.equal((await search(duplicateUser, '', firstUser)).total, 0);
+	assert.deepEqual(
+		await service.listAlbumSearchListeners(duplicateUser, id),
+		[]
+	);
 	assert.equal((await search(firstUser, 'rainy')).total, 1);
 	await service.selectAlbum(
 		id,
@@ -974,6 +961,10 @@ test('named aliases preserve picks and reuse ratings once per round and once in 
 	assert.equal(first.selections[0].userId, firstUser);
 	assert.equal(first.selections[1].sharesRoundRating, true);
 	assert.equal((await search(owner, 'rainy')).total, 1);
+	assert.equal(
+		(await search(owner, 'rainy', friend)).albums[0].albumName,
+		alternate.albumName
+	);
 	assert.equal(
 		(await search(owner, 'Rainy Days (Deluxe Edition)')).albums[0].albumName,
 		'Rainy Days (Deluxe Edition)'
@@ -1026,7 +1017,7 @@ test('named aliases preserve picks and reuse ratings once per round and once in 
 	assert.equal(detail.selections[0].myRating.scoreTenth, 50);
 	assert.deepEqual(
 		(await search(late, 'rainy', owner)).albums.map((album) => album.roundId),
-		[first.currentRound.id]
+		[second.id, first.currentRound.id]
 	);
 	await assert.rejects(
 		rate(id, owner, detail.selections[0].id, 20),
@@ -1056,23 +1047,8 @@ test('named aliases preserve picks and reuse ratings once per round and once in 
 	);
 	assert.equal((await search(owner, 'rainy')).total, 2);
 	assert.deepEqual(
-		new Map(
-			(await search(late, 'rainy', owner)).albums.map((album) => [
-				album.roundId,
-				album.displayScore
-			])
-		),
-		new Map([
-			[first.currentRound.id, '5'],
-			[second.id, '5']
-		])
-	);
-	assert.deepEqual(
-		(await search(owner, 'rainy', late)).albums.map((album) => [
-			album.roundId,
-			album.displayScore
-		]),
-		[[second.id, '4']]
+		(await search(owner, 'rainy', late)).albums.map((album) => album.roundId),
+		[second.id]
 	);
 	assert.equal(await service.getAlbumCountForTrek(id), 1);
 	assert.equal(await service.getAlbumCountForUser(owner, id), 1);
