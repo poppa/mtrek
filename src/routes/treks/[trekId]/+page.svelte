@@ -1002,44 +1002,6 @@
 		margin-block-start: var(--gap);
 	}
 
-	.invite-box {
-		width: 100%;
-		appearance: none;
-		color: inherit;
-		font: inherit;
-		text-align: start;
-		cursor: pointer;
-		display: grid;
-		gap: var(--gap);
-		padding: var(--gutter);
-		border: 1px solid var(--line);
-		border-radius: var(--border-radius);
-		background: var(--surface);
-
-		&:hover {
-			border-color: var(--line-strong);
-		}
-
-		&:focus-visible {
-			outline: 2px solid var(--brand);
-			outline-offset: 2px;
-		}
-	}
-
-	:global(.copy-icon) {
-		margin-inline-start: auto;
-	}
-
-	.invite-box code {
-		display: block;
-		overflow: hidden;
-		padding: var(--gap);
-		border-radius: calc(var(--border-radius) * 0.75);
-		background: var(--surface-soft);
-		text-overflow: ellipsis;
-		white-space: nowrap;
-	}
-
 	.manage-trek {
 		margin-block-end: 0;
 	}

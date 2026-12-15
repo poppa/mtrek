@@ -448,7 +448,7 @@
 	.artist-card {
 		border: 1px solid var(--line);
 		border-radius: var(--border-radius);
-		background: var(--surface);
+		background: oklch(from var(--surface) l c h / 0.4);
 	}
 
 	.stat-card {
@@ -588,7 +588,7 @@
 		padding: var(--gutter);
 		border: 1px solid var(--line);
 		border-radius: var(--border-radius);
-		background-color: var(--surface);
+		background: oklch(from var(--surface) l c h / 0.4);
 		display: flex;
 		flex-direction: column;
 		gap: var(--gap);
@@ -598,7 +598,7 @@
 
 		&:hover {
 			border-color: var(--line-strong);
-			background-color: var(--surface-soft);
+			background-color: oklch(from var(--surface-soft) l c h / 0.4);
 		}
 	}
 

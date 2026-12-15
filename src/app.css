@@ -369,7 +369,7 @@ h3 {
 .card {
 	border: 1px solid var(--line);
 	border-radius: var(--radius);
-	background: var(--surface);
+	background: oklch(from var(--surface) l c h / 0.4);
 	box-shadow: var(--shadow-sm);
 }
 
@@ -739,13 +739,13 @@ option:disabled {
 
 .invite-box {
 	display: grid;
-	gap: 0.55rem;
-	min-width: min(100%, 18rem);
-	padding: 0.85rem;
+	gap: var(--gap);
+	min-width: 18rem;
+	padding: var(--gutter);
 	border: 1px solid var(--line);
 	border-radius: var(--radius);
 	color: var(--ink);
-	background: var(--surface);
+	background: oklch(from var(--surface) l c h / 0.4);
 	box-shadow: var(--shadow-sm);
 	cursor: pointer;
 }
@@ -848,7 +848,7 @@ option:disabled {
 	padding: 0.85rem;
 	border: 1px solid var(--line);
 	border-radius: var(--radius);
-	background: var(--surface-soft);
+	background: oklch(from var(--surface) l c h / 0.4);
 }
 
 .ranked-year {

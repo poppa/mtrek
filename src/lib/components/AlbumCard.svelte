@@ -108,7 +108,7 @@
 		padding: 0.85rem;
 		border: 1px solid var(--line);
 		border-radius: var(--radius);
-		background: var(--surface-soft);
+		background: oklch(from var(--surface-soft) l c h / 0.4);
 	}
 
 	.album-entry.has-rank {
