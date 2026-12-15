@@ -55,6 +55,10 @@
 	);
 </script>
 
+<svelte:head>
+	<title>{AppName}</title>
+</svelte:head>
+
 {#if !data.session?.user}
 	<section class="page auth-screen">
 		<div class="content-frame landing-grid">
