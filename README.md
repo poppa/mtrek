@@ -1,6 +1,12 @@
 # SoundTrek
 
+![Login Page](./screenshot-login.png)
+
 SoundTrek is a music exploration app. Participants can explore a year range, a fixed curated album list, or a creator-defined set of named rounds. In each round, they select or rate albums together and build rankings as the trek progresses.
+
+![Dashboard](./screenshot-dashboard-1.png)
+
+![Dashboard](./screenshot-dashboard-2.png)
 
 ## Tech
 
