@@ -296,7 +296,11 @@
 										{#each Object.entries(duplicateAlbum.album) as [name, value] (name)}
 											<input type="hidden" {name} {value} />
 										{/each}
-										<h3 bind:this={duplicateNoticeHeading} tabindex="-1">
+										<h3
+											bind:this={duplicateNoticeHeading}
+											class="duplicate-notice-heading"
+											tabindex="-1"
+										>
 											Possible duplicate
 										</h3>
 										<p>
