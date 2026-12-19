@@ -103,12 +103,14 @@
 			<div class="section-header main-header">
 				<div class="actions">
 					<p class="eyebrow">Dashboard</p>
-					<Button href={resolve('/public-treks')} variant="outline" size="lg"
-						>Browse Public Treks</Button
-					>
-					<Button href={resolve('/treks/new')} size="lg">
-						<Plus size={18} /> New trek
-					</Button>
+					<div class="action-group">
+						<Button href={resolve('/public-treks')} variant="outline" size="lg"
+							>Browse Public Treks</Button
+						>
+						<Button href={resolve('/treks/new')} size="lg">
+							<Plus size={18} /> New trek
+						</Button>
+					</div>
 				</div>
 				<h1>Your Treks</h1>
 			</div>

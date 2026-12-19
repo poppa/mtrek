@@ -20,17 +20,19 @@
 			class="panel panel-body stack"
 			role="search"
 		>
-			<div class="field">
-				<label for="public-trek-search">Trek title</label>
-				<Input
-					id="public-trek-search"
-					type="search"
-					name="q"
-					value={data.query}
-				/>
-			</div>
-			<div>
-				<Button type="submit"><Search aria-hidden="true" /> Search</Button>
+			<div class="row form-row">
+				<div class="field">
+					<label for="public-trek-search">Trek title</label>
+					<Input
+						id="public-trek-search"
+						type="search"
+						name="q"
+						value={data.query}
+					/>
+				</div>
+				<div class="local-button">
+					<Button type="submit"><Search aria-hidden="true" /> Search</Button>
+				</div>
 			</div>
 		</form>
 		{#if data.treks.length}
@@ -53,3 +55,14 @@
 		{/if}
 	</div>
 </section>
+
+<style>
+	.form-row {
+		display: grid;
+		grid-template-columns: 1fr auto;
+	}
+
+	.local-button {
+		align-self: end;
+	}
+</style>
