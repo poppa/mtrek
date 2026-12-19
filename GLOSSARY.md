@@ -1,6 +1,6 @@
 # MTrek
 
-MTrek lets listeners explore music together, rate albums, and compare rankings.
+MTrek lets listeners explore music together or at their own pace, rate albums, and compare rankings.
 
 ## Language
 
@@ -8,9 +8,17 @@ MTrek lets listeners explore music together, rate albums, and compare rankings.
 
 A shared listening project organized into **Rounds**.
 
+**Public Trek**
+
+A curated **Trek** any signed-in listener can join. Listeners follow the **Curator**’s album order at their own pace and contribute **Ratings** to the same album rankings.
+
+**Curator**
+
+The creator of a **Public Trek**, who sets its album lineup and order before publishing it.
+
 **Round**
 
-One stage of a **Trek**, organized around a year, a curated album, or a named theme.
+One stage of a **Trek**, organized around a year, a curated album, or a named theme. In a **Public Trek**, a listener completes each **Round** by rating its album and completes the **Trek** by rating the final album.
 
 **Concluded round**
 
