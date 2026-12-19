@@ -8,6 +8,7 @@
 		Music2
 	} from '@lucide/svelte';
 	import type { getRankedAlbumsForUser } from '$lib/server/trek-service';
+	import { getTrekPageRoute } from '$lib/trek-types';
 	import AlbumCard from './AlbumCard.svelte';
 
 	let {
@@ -52,14 +53,9 @@
 			{#if canAccessTrek || album.trekType === 'public'}
 				<a
 					class="button small"
-					href={resolve(
-						album.trekType === 'public'
-							? '/public-treks/[trekId]'
-							: '/treks/[trekId]',
-						{
-							trekId: album.trekId
-						}
-					)}
+					href={resolve(getTrekPageRoute(album.trekType), {
+						trekId: album.trekId
+					})}
 				>
 					<Music2 size={15} />
 					{album.trekName}
@@ -83,7 +79,11 @@
 					</a>
 				{:else}
 					<span class="small button muted">
-						<CircleDashed size={15} />
+						{#if album.trekType === 'public'}
+							<CircleCheck size={15} />
+						{:else}
+							<CircleDashed size={15} />
+						{/if}
 						{album.year ?? `Round ${album.roundPosition}`}
 					</span>
 				{/if}

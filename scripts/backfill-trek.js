@@ -169,8 +169,9 @@ async function listParticipants(client, trekId) {
 
 async function backfillTrek(client, options) {
 	const trek = await getTrek(client, options.trekId);
-	if (trek.type === 'curated')
+	if (trek.type !== 'years') {
 		throw new Error('Year backfill is only supported for year-based treks.');
+	}
 	const participants = await getTrekParticipants(client, trek.id);
 
 	if (participants.length === 0) {

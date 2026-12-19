@@ -1,7 +1,7 @@
 import { getAuthProviderStatus } from '../../../auth';
 import { readString, requireUserId } from '$lib/server/session';
 import {
-	deleteTrek,
+	deletePublicTrek,
 	getPublicTrekDetail,
 	joinPublicTrek,
 	parseScoreTenth,
@@ -32,16 +32,12 @@ export const actions: Actions = {
 		const userId = await requireUserId(event);
 		const formData = await event.request.formData();
 		const selectionId = readString(formData, 'selectionId');
-		const score = readString(formData, 'score');
-		if (!score.trim()) {
-			return fail(400, { actionError: 'Enter a Rating between 0 and 5.' });
-		}
 		try {
 			await rateSelection({
 				trekId: event.params.trekId,
 				selectionId,
 				userId,
-				scoreTenth: parseScoreTenth(score),
+				scoreTenth: parseScoreTenth(formData.get('score')),
 				note: readString(formData, 'note')
 			});
 		} catch (cause) {
@@ -59,8 +55,7 @@ export const actions: Actions = {
 		const userId = await requireUserId(event);
 		const trekId = event.params.trekId;
 		try {
-			await getPublicTrekDetail(trekId);
-			await deleteTrek({ trekId, userId });
+			await deletePublicTrek({ trekId, userId });
 		} catch (cause) {
 			if (isHttpError(cause)) {
 				return fail(cause.status, { actionError: cause.body.message });

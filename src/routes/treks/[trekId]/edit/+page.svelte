@@ -3,7 +3,7 @@
 	import TrekForm from '$lib/components/TrekForm.svelte';
 	import { ArrowLeft } from '@lucide/svelte';
 	import type { ActionData, PageData } from './$types';
-	import { AppName } from '$lib/trek-types';
+	import { AppName, getTrekPageRoute } from '$lib/trek-types';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
 </script>
@@ -14,12 +14,7 @@
 	<div class="content-frame narrow stack">
 		<a
 			class="button ghost back-link"
-			href={resolve(
-				data.trek.type === 'public'
-					? '/public-treks/[trekId]'
-					: '/treks/[trekId]',
-				{ trekId: data.trek.id }
-			)}
+			href={resolve(getTrekPageRoute(data.trek.type), { trekId: data.trek.id })}
 		>
 			<ArrowLeft size={16} />
 			{data.trek.name}

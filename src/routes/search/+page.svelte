@@ -3,7 +3,7 @@
 	import { page } from '$app/state';
 	import AlbumCard from '$lib/components/AlbumCard.svelte';
 	import PageNav from '$lib/components/PageNav.svelte';
-	import { AppName } from '$lib/trek-types';
+	import { AppName, getTrekPageRoute } from '$lib/trek-types';
 	import { Search } from '@lucide/svelte';
 	import type { PageData } from './$types';
 
@@ -80,19 +80,19 @@
 						album.roundName ??
 						`Round ${album.roundPosition}`}
 					{@const href =
-						album.trekType === 'public'
-							? resolve('/public-treks/[trekId]', { trekId: album.trekId })
-							: album.roundStatus === 'completed'
-								? album.roundYear === null
-									? resolve('/treks/[trekId]/rounds/[roundId]', {
-											trekId: album.trekId,
-											roundId: album.roundId
-										})
-									: resolve('/treks/[trekId]/years/[year]', {
-											trekId: album.trekId,
-											year: String(album.roundYear)
-										})
-								: resolve('/treks/[trekId]', { trekId: album.trekId })}
+						album.trekType !== 'public' && album.roundStatus === 'completed'
+							? album.roundYear === null
+								? resolve('/treks/[trekId]/rounds/[roundId]', {
+										trekId: album.trekId,
+										roundId: album.roundId
+									})
+								: resolve('/treks/[trekId]/years/[year]', {
+										trekId: album.trekId,
+										year: String(album.roundYear)
+									})
+							: resolve(getTrekPageRoute(album.trekType), {
+									trekId: album.trekId
+								})}
 					<AlbumCard {album}>
 						{#snippet footer()}
 							<a class="muted underline" {href}

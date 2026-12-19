@@ -2,6 +2,7 @@ import { parseCuratedAlbums, type AlbumInput } from '$lib/curated-albums';
 import { parseNamedRounds } from '$lib/named-rounds';
 export type { AlbumInput } from '$lib/curated-albums';
 import { rankByScore } from '$lib/ranking';
+import { RatingScale } from '$lib/rating';
 import type { SimpleAlbum } from '$lib/dbtypes';
 import { findAlbumMatches } from '$lib/server/album-matching';
 import { db } from '$lib/server/db';
@@ -69,26 +70,37 @@ export function parseBoundedYear(
 	return parsed;
 }
 
+/** Parse a required Rating into integer tenths, accepting scores from zero to five. */
 export function parseScoreTenth(value: FormDataEntryValue | null) {
+	if (typeof value !== 'string' || value.trim() === '') {
+		throw new Error('Enter a Rating between 0 and 5.');
+	}
 	const parsed = Number(value);
 
-	if (!Number.isFinite(parsed) || parsed < 0 || parsed > 5) {
+	if (
+		!Number.isFinite(parsed) ||
+		parsed < RatingScale.minimum ||
+		parsed > RatingScale.maximum
+	) {
 		throw new Error('Rating must be between 0 and 5.');
 	}
 
-	const scoreTenth = Math.round(parsed * 10);
+	const scoreTenth = Math.round(parsed * RatingScale.tenthsPerPoint);
 
-	if (Math.abs(scoreTenth / 10 - parsed) > 0.001) {
+	if (Math.abs(scoreTenth / RatingScale.tenthsPerPoint - parsed) > 0.001) {
 		throw new Error('Rating can use at most one decimal place.');
 	}
 
 	return scoreTenth;
 }
 
+/** Format a stored score or an aggregate score, retaining one decimal when needed. */
 export function formatScore(scoreTenth: number | null | undefined) {
 	if (scoreTenth === null || scoreTenth === undefined) return null;
 
-	return (scoreTenth / 10).toFixed(scoreTenth % 10 === 0 ? 0 : 1);
+	return (scoreTenth / RatingScale.tenthsPerPoint).toFixed(
+		scoreTenth % RatingScale.tenthsPerPoint === 0 ? 0 : 1
+	);
 }
 
 export function validateTrekYears(startYear: number, endYear: number) {
@@ -143,19 +155,19 @@ export async function listTreksForUser(userId: string) {
 					getPublicTrekAlbums(trek.id, userId),
 					getParticipantCount(trek.id)
 				]);
-				const { currentAlbumId, ratedCount } = getPublicProgress(albums);
+				const { currentPickId, ratedCount } = getPublicProgress(albums);
 				return {
 					...trek,
 					status:
-						currentAlbumId === null
+						currentPickId === null
 							? ('completed' as const)
 							: ('active' as const),
 					role,
 					participantCount,
-					activeYear:
-						albums.find(({ id }) => id === currentAlbumId)?.albumName ?? null,
-					completedYears: ratedCount,
-					totalYears: albums.length
+					currentRoundLabel:
+						albums.find(({ id }) => id === currentPickId)?.albumName ?? null,
+					completedRoundCount: ratedCount,
+					totalRoundCount: albums.length
 				};
 			}
 			const [rounds, participantCount] = await Promise.all([
@@ -172,9 +184,9 @@ export async function listTreksForUser(userId: string) {
 				...trek,
 				role,
 				participantCount,
-				activeYear: activeRound?.name ?? activeRound?.year ?? null,
-				completedYears,
-				totalYears
+				currentRoundLabel: activeRound?.name ?? activeRound?.year ?? null,
+				completedRoundCount: completedYears,
+				totalRoundCount: totalYears
 			};
 		})
 	);
@@ -474,7 +486,7 @@ function parseNullableNumber(value: string | null | undefined) {
 	return Number(value);
 }
 
-/** Create a Trek and start its first round. */
+/** Create a Trek, starting its first shared Round or publishing its full Public Trek lineup. */
 export async function createTrek(
 	input: {
 		name: string;
@@ -637,7 +649,10 @@ export async function getPublicTrekDetail(trekId: string, viewerId?: string) {
 	]);
 	return {
 		trek: { id: trek.id, name: trek.name, description: trek.description },
-		albums,
+		albums: albums.map((album) => ({
+			...album,
+			displayScore: formatScore(album.rating?.scoreTenth)
+		})),
 		rankings,
 		isCurator,
 		canDelete: isCurator && participantCount === 0,
@@ -702,7 +717,7 @@ function getPublicProgress(
 ) {
 	return {
 		ratedCount: albums.filter((album) => album.rating !== null).length,
-		currentAlbumId: albums.find((album) => album.rating === null)?.id ?? null
+		currentPickId: albums.find((album) => album.rating === null)?.id ?? null
 	};
 }
 
@@ -720,11 +735,12 @@ export async function joinPublicTrek(trekId: string, userId: string) {
 	});
 }
 
+/** Look up a shared listening group's invite. Public Treks use their details URL. */
 export async function getTrekByInviteCode(inviteCode: string) {
 	const rows = await db
 		.select()
 		.from(treks)
-		.where(eq(treks.inviteCode, inviteCode))
+		.where(and(eq(treks.inviteCode, inviteCode), ne(treks.type, 'public')))
 		.limit(1);
 
 	return rows[0] ?? null;
@@ -1355,17 +1371,7 @@ export async function removeParticipant(input: {
 export async function deleteTrek(input: { trekId: string; userId: string }) {
 	const trek = await getTrek(input.trekId);
 	if (trek?.type === 'public') {
-		await db.transaction(async (tx) => {
-			const locked = await lockTrek(tx, input.trekId);
-			assertCurator(locked, input.userId);
-			if ((await getParticipantCount(locked.id, tx)) > 0) {
-				throw error(
-					409,
-					'A Public Trek can only be deleted before anyone joins.'
-				);
-			}
-			await tx.delete(treks).where(eq(treks.id, locked.id));
-		});
+		await deletePublicTrek(input);
 		return;
 	}
 	await assertOwner(input.trekId, input.userId);
@@ -1377,6 +1383,30 @@ export async function deleteTrek(input: { trekId: string; userId: string }) {
 	}
 
 	await db.delete(treks).where(eq(treks.id, input.trekId));
+}
+
+/** Withdraw a Public Trek before its first enrollment, serialized against joining. */
+export async function deletePublicTrek({
+	trekId,
+	userId
+}: {
+	trekId: string;
+	userId: string;
+}) {
+	await db.transaction(async (tx) => {
+		const trek = await lockTrek(tx, trekId);
+		if (trek.type !== 'public') {
+			throw error(404, 'Public Trek not found.');
+		}
+		assertCurator(trek, userId);
+		if ((await getParticipantCount(trekId, tx)) > 0) {
+			throw error(
+				409,
+				'A Public Trek can only be deleted before anyone joins.'
+			);
+		}
+		await tx.delete(treks).where(eq(treks.id, trekId));
+	});
 }
 
 type AlbumSelectionOptions = {
@@ -1597,19 +1627,23 @@ export async function deleteOwnSelection(input: {
 	await refreshRoundState(input.trekId, round.id);
 }
 
-export async function rateSelection(input: {
-	trekId: string;
+type SelectionRating = {
 	userId: string;
 	selectionId: string;
 	scoreTenth: number;
 	note?: string | null;
-}) {
+};
+
+/** Rate a pick, opening the next Public Trek Round for this listener on their first Rating. */
+export async function rateSelection(
+	input: SelectionRating & { trekId: string }
+) {
 	await assertMember(input.trekId, input.userId);
 
 	if (
 		!Number.isInteger(input.scoreTenth) ||
-		input.scoreTenth < 0 ||
-		input.scoreTenth > 50
+		input.scoreTenth < RatingScale.minimum * RatingScale.tenthsPerPoint ||
+		input.scoreTenth > RatingScale.maximum * RatingScale.tenthsPerPoint
 	) {
 		throw new Error('Rating must be between 0 and 5.');
 	}
@@ -1638,22 +1672,11 @@ export async function rateSelection(input: {
 			}
 			if (
 				!album.rating &&
-				album.id !== getPublicProgress(albums).currentAlbumId
+				album.id !== getPublicProgress(albums).currentPickId
 			) {
 				throw error(409, 'Rate your current album before moving on.');
 			}
-			const values = {
-				scoreTenth: input.scoreTenth,
-				note: cleanOptional(input.note),
-				updatedAt: new Date()
-			};
-			await tx
-				.insert(ratings)
-				.values({ ...values, selectionId: album.id, userId: input.userId })
-				.onConflictDoUpdate({
-					target: [ratings.selectionId, ratings.userId],
-					set: values
-				});
+			await saveSelectionRating(tx, input);
 		});
 		return;
 	}
@@ -1734,22 +1757,7 @@ export async function rateSelection(input: {
 			if (!selection) throw error(404, 'Album selection not found.');
 			if (selection.status !== 'rating')
 				throw error(409, 'This album round is already completed.');
-			const values = {
-				scoreTenth: input.scoreTenth,
-				note: cleanOptional(input.note),
-				updatedAt: new Date()
-			};
-			await tx
-				.insert(ratings)
-				.values({
-					...values,
-					selectionId: input.selectionId,
-					userId: input.userId
-				})
-				.onConflictDoUpdate({
-					target: [ratings.selectionId, ratings.userId],
-					set: values
-				});
+			await saveSelectionRating(tx, input);
 			await refreshCuratedRounds(tx, trek);
 		});
 		return;
@@ -1805,6 +1813,22 @@ export async function rateSelection(input: {
 		});
 
 	await refreshRoundState(input.trekId, selection.roundId);
+}
+
+/** Save one Rating for the validated Album pick and listener. */
+function saveSelectionRating(tx: TrekTransaction, input: SelectionRating) {
+	const values = {
+		scoreTenth: input.scoreTenth,
+		note: cleanOptional(input.note),
+		updatedAt: new Date()
+	};
+	return tx
+		.insert(ratings)
+		.values({ ...values, selectionId: input.selectionId, userId: input.userId })
+		.onConflictDoUpdate({
+			target: [ratings.selectionId, ratings.userId],
+			set: values
+		});
 }
 
 export async function advanceTrek(trekId: string, userId: string) {

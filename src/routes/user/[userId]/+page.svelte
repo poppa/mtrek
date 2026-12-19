@@ -5,7 +5,7 @@
 	import UserRankedAlbum from '$lib/components/UserRankedAlbum.svelte';
 	import { ChevronsRight, LogOut } from '@lucide/svelte';
 	import type { PageData } from './$types';
-	import { AppName } from '$lib/trek-types';
+	import { AppName, getTrekPageRoute } from '$lib/trek-types';
 
 	let { data }: { data: PageData } = $props();
 
@@ -112,11 +112,13 @@
 
 					<div class="user-treks">
 						{#each data.userTreks as trek (trek.id)}
+							{@const canView =
+								trek.type === 'public' || Boolean(myMemberships[trek.id])}
 							<svelte:element
-								this={myMemberships[trek.id] ? 'a' : 'div'}
+								this={canView ? 'a' : 'div'}
 								class="trek card"
-								href={myMemberships[trek.id]
-									? resolve('/treks/[trekId]', { trekId: trek.id })
+								href={canView
+									? resolve(getTrekPageRoute(trek.type), { trekId: trek.id })
 									: undefined}
 							>
 								<strong>{trek.name}</strong>

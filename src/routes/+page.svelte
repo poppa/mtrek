@@ -5,6 +5,7 @@
 	import { Progress } from '$lib/components/ui/progress';
 	import {
 		AppName,
+		getTrekPageRoute,
 		getTrekRoundUnit,
 		getTrekTypeDescription
 	} from '$lib/trek-types';
@@ -228,12 +229,9 @@
 							{#each group.treks as trek (trek.id)}
 								<a
 									class="trek-card"
-									href={resolve(
-										trek.type === 'public'
-											? '/public-treks/[trekId]'
-											: '/treks/[trekId]',
-										{ trekId: trek.id }
-									)}
+									href={resolve(getTrekPageRoute(trek.type), {
+										trekId: trek.id
+									})}
 								>
 									<div class="trek-card-top">
 										<div>
@@ -255,19 +253,21 @@
 									</div>
 
 									<Progress
-										value={(trek.completedYears / trek.totalYears) * 100}
-										aria-label={`${trek.completedYears} of ${trek.totalYears} complete`}
+										value={(trek.completedRoundCount / trek.totalRoundCount) *
+											100}
+										aria-label={`${trek.completedRoundCount} of ${trek.totalRoundCount} complete`}
 										class="trek-progress"
 									/>
 
 									<div class="metric-row">
 										<span>
 											<Disc3 size={15} />
-											{trek.completedYears}/{trek.totalYears}
+											{trek.completedRoundCount}/{trek.totalRoundCount}
 											{getTrekRoundUnit(trek.type, true)}
 										</span>
-										{#if trek.activeYear}
-											<span><Shuffle size={15} /> {trek.activeYear}</span>
+										{#if trek.currentRoundLabel}
+											<span><Shuffle size={15} /> {trek.currentRoundLabel}</span
+											>
 										{/if}
 									</div>
 								</a>

@@ -3,11 +3,17 @@ export const AppName = 'SoundTrek';
 /** Format that controls a Trek's album selection and progression rules. */
 export type TrekType = 'years' | 'curated' | 'named' | 'public';
 
+/** Identify the canonical details route for a Trek's format. */
+export function getTrekPageRoute(type: TrekType) {
+	return type === 'public' ? '/public-treks/[trekId]' : '/treks/[trekId]';
+}
+
 type TrekDateRange = {
 	startYear: number | null;
 	endYear: number | null;
 };
 
+/** Describe the Trek's format in a listing or header. */
 export function getTrekTypeDescription(
 	type: TrekType,
 	{ startYear, endYear }: TrekDateRange
@@ -24,6 +30,7 @@ export function getTrekTypeDescription(
 	}
 }
 
+/** Name the units counted in a Trek's progress. */
 export function getTrekRoundUnit(type: TrekType, plural = false) {
 	switch (type) {
 		case 'years':
@@ -36,6 +43,7 @@ export function getTrekRoundUnit(type: TrekType, plural = false) {
 	}
 }
 
+/** Label a completed Round's detail page for the Trek format. */
 export function getConcludedRoundLabel(type: TrekType) {
 	switch (type) {
 		case 'years':
@@ -48,6 +56,7 @@ export function getConcludedRoundLabel(type: TrekType) {
 	}
 }
 
+/** Describe what the listener will do after signing in to join. */
 export function getJoinTrekMessage(type: TrekType) {
 	switch (type) {
 		case 'years':
@@ -61,6 +70,7 @@ export function getJoinTrekMessage(type: TrekType) {
 	}
 }
 
+/** Identify the content and Round unit displayed for the Trek format. */
 export function getTrekMode(type: TrekType) {
 	switch (type) {
 		case 'years':

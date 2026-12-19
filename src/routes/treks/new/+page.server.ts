@@ -1,4 +1,6 @@
+import { resolve } from '$app/paths';
 import { parseNamedRounds } from '$lib/named-rounds';
+import { getTrekPageRoute } from '$lib/trek-types';
 import { readString, requireUserId } from '$lib/server/session';
 import { hasSpotifySearchConfig } from '$lib/server/spotify';
 import {
@@ -106,9 +108,6 @@ export const actions: Actions = {
 			});
 		}
 
-		throw redirect(
-			303,
-			type === 'public' ? `/public-treks/${trekId}` : `/treks/${trekId}`
-		);
+		throw redirect(303, resolve(getTrekPageRoute(type), { trekId }));
 	}
 };

@@ -193,23 +193,23 @@ test('Public Trek participants advance independently and late listeners start fr
 	await service.joinPublicTrek(id, first);
 	assert.deepEqual((await service.getPublicTrekDetail(id, first)).progress, {
 		ratedCount: 1,
-		currentAlbumId: finale.id
+		currentPickId: finale.id
 	});
 	assert.deepEqual((await service.getPublicTrekDetail(id, second)).progress, {
 		ratedCount: 0,
-		currentAlbumId: opening.id
+		currentPickId: opening.id
 	});
 	await rate(id, first, finale.id);
 	await rate(id, second, opening.id);
 	await rate(id, second, finale.id);
 	assert.deepEqual((await service.getPublicTrekDetail(id, first)).progress, {
 		ratedCount: 2,
-		currentAlbumId: null
+		currentPickId: null
 	});
 	await service.joinPublicTrek(id, late);
 	assert.deepEqual((await service.getPublicTrekDetail(id, late)).progress, {
 		ratedCount: 0,
-		currentAlbumId: opening.id
+		currentPickId: opening.id
 	});
 });
 
@@ -256,7 +256,7 @@ test('Public Trek Curators manage details and a successful join protects the Tre
 	const contested = await create();
 	const [join, deletion] = await Promise.allSettled([
 		service.joinPublicTrek(contested, listener),
-		service.deleteTrek({ trekId: contested, userId: owner })
+		service.deletePublicTrek({ trekId: contested, userId: owner })
 	]);
 	if (join.status === 'fulfilled') {
 		assert.equal(deletion.status, 'rejected');
@@ -266,10 +266,12 @@ test('Public Trek Curators manage details and a successful join protects the Tre
 			userId: owner,
 			name: 'After joining'
 		});
-		assert.equal(
-			(await service.getPublicTrekDetail(contested, listener)).trek.name,
-			'After joining'
-		);
+		const joined = await service.getPublicTrekDetail(contested, listener);
+		assert.equal(joined.trek.name, 'After joining');
+		assert.deepEqual(joined.progress, {
+			ratedCount: 0,
+			currentPickId: joined.albums[0].id
+		});
 	} else {
 		assert.equal(deletion.status, 'fulfilled');
 		assert.equal(join.reason.status, 404);
@@ -341,7 +343,7 @@ test('Public Trek rankings include new Ratings and update when a listener edits 
 	});
 	assert.deepEqual(await scores(), [[first.id, '4.5', 2]]);
 	assert.equal(
-		(await service.getPublicTrekDetail(id, owner)).progress.currentAlbumId,
+		(await service.getPublicTrekDetail(id, owner)).progress.currentPickId,
 		second.id
 	);
 	assert.ok(
@@ -374,11 +376,11 @@ test('Public Trek dashboard status and completion totals belong to each listener
 	const [done] = await service.listTreksForUser(first);
 	const [active] = await service.listTreksForUser(second);
 	assert.deepEqual(
-		[done.status, done.completedYears, done.totalYears],
+		[done.status, done.completedRoundCount, done.totalRoundCount],
 		['completed', 1, 1]
 	);
 	assert.deepEqual(
-		[active.status, active.completedYears, active.totalYears],
+		[active.status, active.completedRoundCount, active.totalRoundCount],
 		['active', 0, 1]
 	);
 	assert.deepEqual(await service.listTreksForUser(owner), []);

@@ -2,7 +2,7 @@
 
 ![Login Page](./screenshot-login.png)
 
-SoundTrek is a music exploration app. Participants can explore a year range, a fixed curated album list, or a creator-defined set of named rounds. In each round, they select or rate albums together and build rankings as the trek progresses.
+SoundTrek is a music exploration app. Participants can explore a year range, a curated album list, or named Rounds together. In a Public Trek, each listener follows the same curated lineup at their own pace and contributes to shared album rankings.
 
 ![Dashboard](./screenshot-dashboard-1.png)
 
@@ -143,9 +143,13 @@ Named rounds follow the same participant flow as year-based Treks: each particip
 
 Named rounds appear in the Trek timeline and use their own completed-round history pages. They contribute to album rankings, but year rankings remain exclusive to year-based Treks.
 
+## Public Treks
+
+Choose **Public Trek** when creating a Trek and arrange the albums before publishing. The published lineup has a shareable preview and appears in **Public Treks** search for signed-in listeners. Every participant advances independently by rating the current album. The Trek stays open as listeners finish, and each Rating updates the shared album rankings.
+
 ### Integration tests
 
-The integration suite creates a fresh database, applies migrations, exercises all three Trek types, and drops that database afterward. Set `TEST_DATABASE_URL` to a local PostgreSQL server where the test user can create databases:
+The integration suite creates a fresh database, applies migrations, exercises all Trek types, and drops that database afterward. Set `TEST_DATABASE_URL` to a local PostgreSQL server where the test user can create databases:
 
 ```sh
 TEST_DATABASE_URL=postgres://postgres:postgres@localhost:5432/postgres npm run test:integration

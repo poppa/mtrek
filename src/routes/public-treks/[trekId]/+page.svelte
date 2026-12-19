@@ -6,13 +6,14 @@
 	import { Input } from '$lib/components/ui/input';
 	import { Textarea } from '$lib/components/ui/textarea';
 	import { enhance } from '$lib/form-enhance';
+	import { RatingScale } from '$lib/rating';
 	import { AppName } from '$lib/trek-types';
 	import { ArrowLeft } from '@lucide/svelte';
 	import type { ActionData, PageData } from './$types';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
 	const current = $derived(
-		data.albums.find((album) => album.id === data.progress?.currentAlbumId)
+		data.albums.find((album) => album.id === data.progress?.currentPickId)
 	);
 </script>
 
@@ -20,15 +21,17 @@
 	<form method="post" action="?/rate" class="form-grid" use:enhance>
 		<input type="hidden" name="selectionId" value={album.id} />
 		<div class="field">
-			<label for="score-{album.id}">Rating (0–5)</label>
+			<label for="score-{album.id}"
+				>Rating ({RatingScale.minimum}–{RatingScale.maximum})</label
+			>
 			<Input
 				id="score-{album.id}"
 				name="score"
 				type="number"
-				min="0"
-				max="5"
-				step="0.1"
-				value={album.rating ? (album.rating.scoreTenth / 10).toString() : ''}
+				min={RatingScale.minimum}
+				max={RatingScale.maximum}
+				step={1 / RatingScale.tenthsPerPoint}
+				value={album.displayScore ?? ''}
 				required
 			/>
 		</div>
@@ -125,10 +128,7 @@
 							{#snippet footer()}
 								{#if album.rating}
 									<details>
-										<summary
-											>Edit your Rating ({album.rating.scoreTenth /
-												10})</summary
-										>
+										<summary>Edit your Rating ({album.displayScore})</summary>
 										{@render ratingForm(album, true)}
 									</details>
 								{/if}

@@ -1,3 +1,5 @@
+import { resolve } from '$app/paths';
+import { getTrekPageRoute } from '$lib/trek-types';
 import {
 	readString,
 	requireTrekParam,
@@ -36,13 +38,11 @@ export const actions: Actions = {
 		const albums = readString(formData, 'albums');
 		const rounds = readString(formData, 'rounds');
 		const secret = readString(formData, 'secret') === 'on';
-		let returnPath = `/treks/${trekId}`;
+		let returnPath: string;
 
 		try {
 			const editData = await getTrekEditData(trekId, userId);
-			if (editData.trek.type === 'public') {
-				returnPath = `/public-treks/${trekId}`;
-			}
+			returnPath = resolve(getTrekPageRoute(editData.trek.type), { trekId });
 			let configuration: Parameters<typeof updateTrek>[0]['configuration'];
 			if (editData.canEditStructure) {
 				if (roundOrder !== 'random' && roundOrder !== 'consecutive') {
