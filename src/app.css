@@ -356,6 +356,11 @@ h3 {
 	gap: 0.35rem;
 }
 
+.metric-row > span > svg {
+	align-self: start;
+	margin-block-start: 1px;
+}
+
 .section-header,
 .panel-header {
 	display: flex;
