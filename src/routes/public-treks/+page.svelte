@@ -12,7 +12,7 @@
 <svelte:head><title>Public Treks · {AppName}</title></svelte:head>
 
 <section class="page stack">
-	<div class="content-frame narrow stack">
+	<div class="content-frame stack">
 		<h1>Public Treks</h1>
 		<form
 			method="get"

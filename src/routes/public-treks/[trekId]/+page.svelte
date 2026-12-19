@@ -1,51 +1,20 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
 	import AlbumCard from '$lib/components/AlbumCard.svelte';
+	import AlbumRatingForm from '$lib/components/AlbumRatingForm.svelte';
 	import AuthButtons from '$lib/components/AuthButtons.svelte';
 	import { Button } from '$lib/components/ui/button';
-	import { Input } from '$lib/components/ui/input';
-	import { Textarea } from '$lib/components/ui/textarea';
 	import { enhance } from '$lib/form-enhance';
-	import { RatingScale } from '$lib/rating';
 	import { AppName } from '$lib/trek-types';
 	import { ArrowLeft } from '@lucide/svelte';
 	import type { ActionData, PageData } from './$types';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
+	let expandedNoteSelectionId = $state<string>();
 	const current = $derived(
 		data.albums.find((album) => album.id === data.progress?.currentPickId)
 	);
 </script>
-
-{#snippet ratingForm(album: PageData['albums'][number], editing: boolean)}
-	<form method="post" action="?/rate" class="form-grid" use:enhance>
-		<input type="hidden" name="selectionId" value={album.id} />
-		<div class="field">
-			<label for="score-{album.id}"
-				>Rating ({RatingScale.minimum}–{RatingScale.maximum})</label
-			>
-			<Input
-				id="score-{album.id}"
-				name="score"
-				type="number"
-				min={RatingScale.minimum}
-				max={RatingScale.maximum}
-				step={1 / RatingScale.tenthsPerPoint}
-				value={album.displayScore ?? ''}
-				required
-			/>
-		</div>
-		<div class="field">
-			<label for="note-{album.id}">Note (optional)</label>
-			<Textarea
-				id="note-{album.id}"
-				name="note"
-				value={album.rating?.note ?? ''}
-			/>
-		</div>
-		<Button type="submit">{editing ? 'Update Rating' : 'Save Rating'}</Button>
-	</form>
-{/snippet}
 
 <svelte:head><title>{data.trek.name} · {AppName}</title></svelte:head>
 
@@ -73,26 +42,31 @@
 		<section class="panel">
 			<div class="panel-body stack">
 				{#if data.progress}
+					<div class="panel-header">
+						<div>
+							<h2>{current?.albumName ?? 'Trek completed'}</h2>
+							{#if current}<p class="footer-note">
+									Round {current.position} · rating
+								</p>{/if}
+						</div>
+					</div>
 					<p class="muted">
 						{data.progress.ratedCount} of {data.albums.length} albums rated
 					</p>
 					{#if current}
-						<h2>Current album</h2>
-						<AlbumCard album={current} rank={current.position}>
-							{#if current.externalUrl}
-								<a
-									class="button small"
-									href={current.externalUrl}
-									target="_blank"
-									rel="external noreferrer">Listen</a
-								>
-							{/if}
-						</AlbumCard>
-						{#key current.id}
-							{@render ratingForm(current, false)}
-						{/key}
-					{:else}
-						<h2>Trek completed</h2>
+						<div class="album-grid">
+							{#key current.id}
+								<AlbumCard album={current} openUrl={current.externalUrl}>
+									{#snippet footer()}
+										<AlbumRatingForm
+											action="?/rate"
+											selectionId={current.id}
+											bind:expandedNoteSelectionId
+										/>
+									{/snippet}
+								</AlbumCard>
+							{/key}
+						</div>
 					{/if}
 				{:else if data.isSignedIn}
 					<form method="post" action="?/join" use:enhance>
@@ -129,7 +103,14 @@
 								{#if album.rating}
 									<details>
 										<summary>Edit your Rating ({album.displayScore})</summary>
-										{@render ratingForm(album, true)}
+										<AlbumRatingForm
+											action="?/rate"
+											selectionId={album.id}
+											score={album.displayScore}
+											note={album.rating.note}
+											submitLabel="Update Rating"
+											bind:expandedNoteSelectionId
+										/>
 									</details>
 								{/if}
 							{/snippet}

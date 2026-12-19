@@ -104,9 +104,6 @@
 				<div class="actions">
 					<p class="eyebrow">Dashboard</p>
 					<div class="action-group">
-						<Button href={resolve('/public-treks')} variant="outline" size="lg"
-							>Browse Public Treks</Button
-						>
 						<Button href={resolve('/treks/new')} size="lg">
 							<Plus size={18} /> New trek
 						</Button>
@@ -278,6 +275,32 @@
 					{/if}
 				</section>
 			{/each}
+
+			<section class="stack" aria-labelledby="latest-public-treks-title">
+				<div class="section-header">
+					<h2 id="latest-public-treks-title">Latest Public Treks</h2>
+					<Button href={resolve('/public-treks')} variant="outline">
+						Browse Public Treks
+					</Button>
+				</div>
+				{#if data.latestPublicTreks.length}
+					<div class="trek-list">
+						{#each data.latestPublicTreks as trek (trek.id)}
+							<a
+								class="trek-card"
+								href={resolve('/public-treks/[trekId]', { trekId: trek.id })}
+							>
+								<h3>{trek.name}</h3>
+								{#if trek.description}<p class="footer-note">
+										{trek.description}
+									</p>{/if}
+							</a>
+						{/each}
+					</div>
+				{:else}
+					<p class="empty alert">No Public Treks have been published yet.</p>
+				{/if}
+			</section>
 		</div>
 	</section>
 {/if}

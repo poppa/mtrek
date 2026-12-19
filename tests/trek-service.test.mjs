@@ -307,6 +307,27 @@ test('Public Trek discovery searches published Trek titles only', async () => {
 	assert.deepEqual(await service.listPublicTreks('r_b'), []);
 });
 
+test('the latest Public Trek previews respect the limit and publication order', async () => {
+	const owner = await user();
+	const albums = [{ albumName: 'First', artistName: 'Artist' }];
+	const published = [];
+	for (const name of ['Oldest', 'Earlier', 'Recent', 'Latest']) {
+		published.unshift(
+			await service.createTrek({ type: 'public', userId: owner, name, albums })
+		);
+	}
+	await service.createTrek({
+		type: 'curated',
+		userId: owner,
+		name: 'Group listening',
+		albums
+	});
+	assert.deepEqual(
+		(await service.listPublicTreks('', 3)).map((trek) => trek.id),
+		published.slice(0, 3)
+	);
+});
+
 test('Public Trek rankings include new Ratings and update when a listener edits a Rating', async () => {
 	const owner = await user();
 	const listener = await user();

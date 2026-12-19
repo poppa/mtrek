@@ -2,19 +2,18 @@
 	import { resolve } from '$app/paths';
 	import { enhance } from '$lib/form-enhance';
 	import AlbumCard from '$lib/components/AlbumCard.svelte';
+	import AlbumRatingForm from '$lib/components/AlbumRatingForm.svelte';
 	import {
 		CalendarDays,
 		ChevronsRight,
 		CircleCheck,
 		Copy,
 		Disc3,
-		ExternalLink,
 		Link,
 		Music2,
 		Pencil,
 		Search,
 		Shuffle,
-		Star,
 		Trash2,
 		UserMinus,
 		Users
@@ -528,23 +527,13 @@
 								{#each data.selections as selection (selection.id)}
 									<AlbumCard
 										album={selection}
+										openUrl={selection.externalUrl}
 										pickedBy={{
 											name: selection.submittedBy,
 											userId: selection.userId
 										}}
 										score={undefined}
 									>
-										{#if selection.externalUrl}
-											<a
-												class="button small align-top"
-												href={selection.externalUrl}
-												target="_blank"
-												rel="external noreferrer"
-											>
-												<ExternalLink size={15} />
-												<span>Open</span>
-											</a>
-										{/if}
 										<div class="album-actions">
 											{#if selection.userId === data.session?.user?.id && canDeleteSelection}
 												<form
@@ -576,62 +565,13 @@
 														.myRating.displayScore}
 												</p>
 											{:else}
-												{@const savedScore =
-													selection.myRating?.displayScore ?? ''}
-												<form
-													class="rating-form"
-													method="post"
+												<AlbumRatingForm
 													action="?/rateAlbum"
-													use:enhance
-												>
-													<input
-														type="hidden"
-														name="selectionId"
-														value={selection.id}
-													/>
-													<div class="rating-row">
-														<div class="field">
-															<label for={`score-${selection.id}`}>Score</label>
-															<!-- Preserve the hydrated default so expanding the note keeps the draft score. -->
-															<input
-																id={`score-${selection.id}`}
-																name="score"
-																type="number"
-																min="0"
-																max="5"
-																step="0.1"
-																defaultValue={savedScore}
-																value={savedScore}
-																required
-															/>
-														</div>
-														<div class="field">
-															<label for={`note-${selection.id}`}>Note</label>
-															<textarea
-																id={`note-${selection.id}`}
-																name="note"
-																rows="1"
-																class="rating-note"
-																class:expanded={expandedNoteSelectionId ===
-																	selection.id}
-																value={selection.myRating?.note ?? ''}
-																onfocus={() =>
-																	(expandedNoteSelectionId = selection.id)}
-																onblur={(e) => {
-																	if (
-																		!e.currentTarget.value.trim() &&
-																		expandedNoteSelectionId === selection.id
-																	) {
-																		expandedNoteSelectionId = '';
-																	}
-																}}></textarea>
-														</div>
-														<button class="button" type="submit">
-															<Star size={16} />
-															<span>Rate</span>
-														</button>
-													</div>
-												</form>
+													selectionId={selection.id}
+													score={selection.myRating?.displayScore}
+													note={selection.myRating?.note}
+													bind:expandedNoteSelectionId
+												/>
 											{/if}
 										{/snippet}
 									</AlbumCard>
@@ -1008,25 +948,5 @@
 
 	.manage-trek {
 		margin-block-end: 0;
-	}
-
-	.rating-row {
-		display: grid;
-		grid-template-columns: 4rem minmax(0, 1fr) auto;
-		gap: var(--gutter);
-		align-items: start;
-
-		.button {
-			align-self: flex-end;
-		}
-
-		@container app (width < 600px) {
-			grid-template-columns: 1fr;
-		}
-	}
-
-	.rating-note:not(.expanded) {
-		min-height: 2.75rem;
-		resize: none;
 	}
 </style>

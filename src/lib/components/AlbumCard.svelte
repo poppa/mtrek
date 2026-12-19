@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
 	import { initials } from '$lib/utils';
+	import { ExternalLink } from '@lucide/svelte';
 	import type { Snippet } from 'svelte';
 
 	interface Album {
@@ -26,6 +27,7 @@
 		pickedBy?: PickedBy;
 		score?: Score;
 		coverFallback?: string;
+		openUrl?: string | null;
 		children?: Snippet;
 		footer?: Snippet;
 	}
@@ -36,6 +38,7 @@
 		pickedBy,
 		score,
 		coverFallback,
+		openUrl,
 		children,
 		footer
 	}: Props = $props();
@@ -77,6 +80,18 @@
 						class="muted underline">{pickedBy.name}</a
 					>
 				</small>
+			{/if}
+
+			{#if openUrl}
+				<a
+					class="button small align-top"
+					href={openUrl}
+					target="_blank"
+					rel="external noreferrer"
+				>
+					<ExternalLink size={15} aria-hidden="true" />
+					<span>Open</span>
+				</a>
 			{/if}
 
 			{#if children}

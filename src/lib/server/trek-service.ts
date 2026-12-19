@@ -617,10 +617,10 @@ export async function createTrek(
 	return trekId;
 }
 
-/** Browse published Public Treks with an optional case-insensitive title filter. */
-export function listPublicTreks(query: string) {
+/** Browse published Public Treks newest first, optionally filtering titles or limiting the result. */
+export function listPublicTreks(query: string, limit?: number) {
 	const title = query.trim();
-	return db
+	const published = db
 		.select({ id: treks.id, name: treks.name, description: treks.description })
 		.from(treks)
 		.where(
@@ -632,6 +632,7 @@ export function listPublicTreks(query: string) {
 			)
 		)
 		.orderBy(desc(treks.createdAt), asc(treks.id));
+	return limit === undefined ? published : published.limit(limit);
 }
 
 /** Read the published lineup and the viewer's own participation in a Public Trek. */
