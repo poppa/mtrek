@@ -49,12 +49,17 @@
 	{/if}
 	{#snippet footer()}
 		<div class="links">
-			{#if canAccessTrek}
+			{#if canAccessTrek || album.trekType === 'public'}
 				<a
 					class="button small"
-					href={resolve('/treks/[trekId]', {
-						trekId: album.trekId
-					})}
+					href={resolve(
+						album.trekType === 'public'
+							? '/public-treks/[trekId]'
+							: '/treks/[trekId]',
+						{
+							trekId: album.trekId
+						}
+					)}
 				>
 					<Music2 size={15} />
 					{album.trekName}

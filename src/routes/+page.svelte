@@ -102,6 +102,9 @@
 			<div class="section-header main-header">
 				<div class="actions">
 					<p class="eyebrow">Dashboard</p>
+					<Button href={resolve('/public-treks')} variant="outline" size="lg"
+						>Browse Public Treks</Button
+					>
 					<Button href={resolve('/treks/new')} size="lg">
 						<Plus size={18} /> New trek
 					</Button>
@@ -225,7 +228,12 @@
 							{#each group.treks as trek (trek.id)}
 								<a
 									class="trek-card"
-									href={resolve('/treks/[trekId]', { trekId: trek.id })}
+									href={resolve(
+										trek.type === 'public'
+											? '/public-treks/[trekId]'
+											: '/treks/[trekId]',
+										{ trekId: trek.id }
+									)}
 								>
 									<div class="trek-card-top">
 										<div>

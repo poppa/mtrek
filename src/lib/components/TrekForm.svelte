@@ -71,6 +71,7 @@
 			type:
 				valueType === 'curated' ||
 				valueType === 'named' ||
+				valueType === 'public' ||
 				valueType === 'years'
 					? valueType
 					: initialType,
@@ -91,6 +92,9 @@
 	let secret = $state(initial.secret);
 	let albums = $state<AlbumInput[]>(initial.albums);
 	let rounds = $state<NamedRoundInput[]>(initial.rounds);
+	const hasAlbumLineup = $derived(
+		trekType === 'curated' || trekType === 'public'
+	);
 </script>
 
 <form class="form-grid" method="post" {action} use:enhance>
@@ -126,31 +130,41 @@
 		>
 			<option value="years">Year-based</option>
 			<option value="curated">Curated albums</option>
+			<option value="public">Public Trek</option>
 			<option value="named">Named rounds</option>
 		</select>
 	</div>
 
 	{#if structureEditable}
-		<div class="field">
-			<label for="round-order">Round order</label>
-			<select id="round-order" name="roundOrder" bind:value={roundOrder}>
-				<option value="random">Randomized</option>
-				<option value="consecutive">
-					{trekType === 'curated'
-						? 'Album list order'
-						: trekType === 'named'
-							? 'Round list order'
-							: 'Chronological year order'}
-				</option>
-			</select>
-		</div>
+		{#if trekType !== 'public'}
+			<div class="field">
+				<label for="round-order">Round order</label>
+				<select id="round-order" name="roundOrder" bind:value={roundOrder}>
+					<option value="random">Randomized</option>
+					<option value="consecutive">
+						{trekType === 'curated'
+							? 'Album list order'
+							: trekType === 'named'
+								? 'Round list order'
+								: 'Chronological year order'}
+					</option>
+				</select>
+			</div>
+		{/if}
 
-		{#if trekType === 'curated'}
-			<label class="inline-row">
-				<input type="checkbox" name="secret" bind:checked={secret} />
-				<span>Keep albums secret until their round begins</span>
-			</label>
-			<CuratedAlbumPicker bind:albums {roundOrder} {spotifySearchConfigured} />
+		{#if hasAlbumLineup}
+			{#if trekType === 'curated'}
+				<label class="inline-row">
+					<input type="checkbox" name="secret" bind:checked={secret} />
+					<span>Keep albums secret until their round begins</span>
+				</label>
+			{/if}
+			<CuratedAlbumPicker
+				bind:albums
+				roundOrder={trekType === 'public' ? 'consecutive' : roundOrder}
+				isPublic={trekType === 'public'}
+				{spotifySearchConfigured}
+			/>
 		{:else if trekType === 'named'}
 			<NamedRoundPicker bind:rounds />
 		{:else}
@@ -189,11 +203,17 @@
 		type="submit"
 		size="lg"
 		disabled={structureEditable &&
-			((trekType === 'curated' && albums.length === 0) ||
+			((hasAlbumLineup && albums.length === 0) ||
 				(trekType === 'named' && rounds.length === 0))}
 	>
 		{#if mode === 'create'}<Shuffle size={18} />{:else}<Save size={18} />{/if}
-		<span>{mode === 'create' ? 'Create and start' : 'Save changes'}</span>
+		<span
+			>{mode === 'edit'
+				? 'Save changes'
+				: trekType === 'public'
+					? 'Publish Public Trek'
+					: 'Create and start'}</span
+		>
 	</Button>
 </form>
 

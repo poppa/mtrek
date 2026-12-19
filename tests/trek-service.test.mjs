@@ -127,6 +127,295 @@ async function rate(id, userId, selectionId, scoreTenth = 40) {
 	await service.rateSelection({ trekId: id, userId, selectionId, scoreTenth });
 }
 
+test('a Curator can publish an ordered Public Trek for signed-out visitors', async () => {
+	const owner = await user();
+	const id = await service.createTrek({
+		type: 'public',
+		name: 'Essential Hip Hop',
+		description: ' Start here. ',
+		userId: owner,
+		albums: [
+			{ albumName: 'Second alphabetically', artistName: 'Artist' },
+			{ albumName: 'First alphabetically', artistName: 'Artist' }
+		]
+	});
+	const preview = await service.getPublicTrekDetail(id);
+	assert.deepEqual(preview.trek, {
+		id,
+		name: 'Essential Hip Hop',
+		description: 'Start here.'
+	});
+	assert.deepEqual(
+		preview.albums.map(({ albumName, position }) => [albumName, position]),
+		[
+			['Second alphabetically', 1],
+			['First alphabetically', 2]
+		]
+	);
+	const creatorView = await service.getPublicTrekDetail(id, owner);
+	assert.equal(creatorView.isCurator, true);
+	assert.equal(creatorView.progress, null);
+	assert.deepEqual(await service.listTreksForUser(owner), []);
+	await assert.rejects(
+		service.createTrek({
+			type: 'public',
+			name: 'Empty',
+			userId: owner,
+			albums: []
+		}),
+		/Add at least one album/
+	);
+});
+
+test('Public Trek participants advance independently and late listeners start from the beginning', async () => {
+	const first = await user();
+	const second = await user();
+	const late = await user();
+	const id = await service.createTrek({
+		type: 'public',
+		name: 'Independent listening',
+		userId: first,
+		albums: [
+			{ albumName: 'First', artistName: 'Artist' },
+			{ albumName: 'Second', artistName: 'Artist' }
+		]
+	});
+	const {
+		albums: [opening, finale]
+	} = await service.getPublicTrekDetail(id);
+	await assert.rejects(rate(id, first, opening.id), { status: 403 });
+	await Promise.all([
+		service.joinPublicTrek(id, first),
+		service.joinPublicTrek(id, second)
+	]);
+	await assert.rejects(rate(id, first, finale.id), { status: 409 });
+	await Promise.all([rate(id, first, opening.id), rate(id, first, opening.id)]);
+	await service.joinPublicTrek(id, first);
+	assert.deepEqual((await service.getPublicTrekDetail(id, first)).progress, {
+		ratedCount: 1,
+		currentAlbumId: finale.id
+	});
+	assert.deepEqual((await service.getPublicTrekDetail(id, second)).progress, {
+		ratedCount: 0,
+		currentAlbumId: opening.id
+	});
+	await rate(id, first, finale.id);
+	await rate(id, second, opening.id);
+	await rate(id, second, finale.id);
+	assert.deepEqual((await service.getPublicTrekDetail(id, first)).progress, {
+		ratedCount: 2,
+		currentAlbumId: null
+	});
+	await service.joinPublicTrek(id, late);
+	assert.deepEqual((await service.getPublicTrekDetail(id, late)).progress, {
+		ratedCount: 0,
+		currentAlbumId: opening.id
+	});
+});
+
+test('Public Trek Curators manage details and a successful join protects the Trek from deletion', async () => {
+	const owner = await user();
+	const listener = await user();
+	const create = () =>
+		service.createTrek({
+			type: 'public',
+			name: 'Original',
+			userId: owner,
+			albums: [{ albumName: 'First', artistName: 'Artist' }]
+		});
+	const id = await create();
+	assert.equal(
+		(await service.getTrekEditData(id, owner)).canEditStructure,
+		false
+	);
+	await service.updateTrek({ trekId: id, userId: owner, name: 'Edited' });
+	await assert.rejects(
+		service.updateTrek({ trekId: id, userId: listener, name: 'Unauthorized' }),
+		{ status: 403 }
+	);
+	await assert.rejects(
+		service.updateTrek({
+			trekId: id,
+			userId: owner,
+			name: 'Reordered',
+			configuration: {
+				type: 'curated',
+				roundOrder: 'consecutive',
+				albums: [],
+				secret: false
+			}
+		}),
+		{ status: 409 }
+	);
+	await assert.rejects(service.deleteTrek({ trekId: id, userId: listener }), {
+		status: 403
+	});
+	await service.deleteTrek({ trekId: id, userId: owner });
+	await assert.rejects(service.getPublicTrekDetail(id), { status: 404 });
+
+	const contested = await create();
+	const [join, deletion] = await Promise.allSettled([
+		service.joinPublicTrek(contested, listener),
+		service.deleteTrek({ trekId: contested, userId: owner })
+	]);
+	if (join.status === 'fulfilled') {
+		assert.equal(deletion.status, 'rejected');
+		assert.equal(deletion.reason.status, 409);
+		await service.updateTrek({
+			trekId: contested,
+			userId: owner,
+			name: 'After joining'
+		});
+		assert.equal(
+			(await service.getPublicTrekDetail(contested, listener)).trek.name,
+			'After joining'
+		);
+	} else {
+		assert.equal(deletion.status, 'fulfilled');
+		assert.equal(join.reason.status, 404);
+	}
+});
+
+test('Public Trek discovery searches published Trek titles only', async () => {
+	const owner = await user();
+	const albums = [{ albumName: 'First', artistName: 'Artist' }];
+	const id = await service.createTrek({
+		type: 'public',
+		userId: owner,
+		name: 'Essential R&B',
+		albums
+	});
+	await service.createTrek({
+		type: 'curated',
+		userId: owner,
+		name: 'Other Essential R&B',
+		albums
+	});
+	await service.createTrek({
+		type: 'public',
+		userId: owner,
+		name: 'Hip Hop',
+		description: 'Essential R&B',
+		albums
+	});
+	assert.deepEqual(
+		(await service.listPublicTreks(' r&b ')).map((trek) => trek.id),
+		[id]
+	);
+	assert.deepEqual(await service.listPublicTreks('r_b'), []);
+});
+
+test('Public Trek rankings include new Ratings and update when a listener edits a Rating', async () => {
+	const owner = await user();
+	const listener = await user();
+	const id = await service.createTrek({
+		type: 'public',
+		name: 'Shared rankings',
+		userId: owner,
+		albums: [
+			{ albumName: 'First', artistName: 'Artist' },
+			{ albumName: 'Second', artistName: 'Artist' }
+		]
+	});
+	const {
+		albums: [first, second],
+		rankings
+	} = await service.getPublicTrekDetail(id);
+	assert.deepEqual(rankings, []);
+	await service.joinPublicTrek(id, owner);
+	await service.joinPublicTrek(id, listener);
+	await rate(id, owner, first.id, 0);
+	const scores = async () =>
+		(await service.getPublicTrekDetail(id)).rankings.map(
+			({ id, averageScore, ratingCount }) => [id, averageScore, ratingCount]
+		);
+	assert.deepEqual(await scores(), [[first.id, '0', 1]]);
+	await rate(id, listener, first.id, 40);
+	assert.deepEqual(await scores(), [[first.id, '2', 2]]);
+	await service.rateSelection({
+		trekId: id,
+		userId: owner,
+		selectionId: first.id,
+		scoreTenth: 50,
+		note: 'Changed my mind'
+	});
+	assert.deepEqual(await scores(), [[first.id, '4.5', 2]]);
+	assert.equal(
+		(await service.getPublicTrekDetail(id, owner)).progress.currentAlbumId,
+		second.id
+	);
+	assert.ok(
+		(await service.getPublicTrekDetail(id)).albums.every(
+			(album) => album.rating === null
+		)
+	);
+	assert.equal(
+		(await service.getRankedAlbumsForUser(owner))[0].ratingNote,
+		'Changed my mind'
+	);
+});
+
+test('Public Trek dashboard status and completion totals belong to each listener', async () => {
+	const owner = await user();
+	const first = await user();
+	const second = await user();
+	const trekId = await service.createTrek({
+		type: 'public',
+		userId: owner,
+		name: 'Completion stats',
+		albums: [{ albumName: 'First', artistName: 'Artist' }]
+	});
+	const {
+		albums: [album]
+	} = await service.getPublicTrekDetail(trekId);
+	await service.joinPublicTrek(trekId, first);
+	await service.joinPublicTrek(trekId, second);
+	await rate(trekId, first, album.id);
+	const [done] = await service.listTreksForUser(first);
+	const [active] = await service.listTreksForUser(second);
+	assert.deepEqual(
+		[done.status, done.completedYears, done.totalYears],
+		['completed', 1, 1]
+	);
+	assert.deepEqual(
+		[active.status, active.completedYears, active.totalYears],
+		['active', 0, 1]
+	);
+	assert.deepEqual(await service.listTreksForUser(owner), []);
+	assert.equal((await service.getPersonalStats(owner)).completedTreks, 0);
+	assert.equal((await service.getPersonalStats(first)).completedTreks, 1);
+	assert.equal((await service.getPersonalStats(first)).ratedAlbums, 1);
+	assert.equal((await service.getPersonalStats(second)).completedTreks, 0);
+});
+
+test('Album search includes the full lineup of joined Public Treks', async () => {
+	const owner = await user();
+	const listener = await user();
+	const trekId = await service.createTrek({
+		type: 'public',
+		userId: owner,
+		name: 'Searchable Public Trek',
+		albums: [
+			{ albumName: 'Opening', artistName: 'Artist' },
+			{ albumName: 'Finale', artistName: 'Another Artist' }
+		]
+	});
+	const search = (viewerId, query) =>
+		service.searchAlbumPicks({ viewerId, query, trekId, page: 1, limit: 20 });
+	assert.equal((await search(listener, 'Finale')).total, 0);
+	await service.joinPublicTrek(trekId, listener);
+	assert.equal((await search(listener, '')).total, 2);
+	const [result] = (await search(listener, 'Another Artist')).albums;
+	assert.deepEqual(
+		[result.albumName, result.roundPosition, result.trekType],
+		['Finale', 2, 'public']
+	);
+	assert.deepEqual(await service.listAlbumSearchTreks(listener), [
+		{ id: trekId, name: 'Searchable Public Trek' }
+	]);
+	assert.equal((await search(owner, 'Finale')).total, 0);
+});
+
 test('album search matches visible artist and title fragments and pages exact matches first', async () => {
 	const listener = await user();
 	const trekId = await service.createTrek({

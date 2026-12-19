@@ -36,9 +36,13 @@ export const actions: Actions = {
 		const albums = readString(formData, 'albums');
 		const rounds = readString(formData, 'rounds');
 		const secret = readString(formData, 'secret') === 'on';
+		let returnPath = `/treks/${trekId}`;
 
 		try {
 			const editData = await getTrekEditData(trekId, userId);
+			if (editData.trek.type === 'public') {
+				returnPath = `/public-treks/${trekId}`;
+			}
 			let configuration: Parameters<typeof updateTrek>[0]['configuration'];
 			if (editData.canEditStructure) {
 				if (roundOrder !== 'random' && roundOrder !== 'consecutive') {
@@ -93,6 +97,6 @@ export const actions: Actions = {
 			});
 		}
 
-		throw redirect(303, `/treks/${trekId}`);
+		throw redirect(303, returnPath);
 	}
 };

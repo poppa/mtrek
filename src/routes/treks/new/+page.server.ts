@@ -31,8 +31,14 @@ export const actions: Actions = {
 		let trekId: string;
 
 		try {
-			if (type !== 'years' && type !== 'curated' && type !== 'named')
+			if (
+				type !== 'years' &&
+				type !== 'curated' &&
+				type !== 'named' &&
+				type !== 'public'
+			) {
 				throw new Error('Invalid trek type.');
+			}
 			if (roundOrder !== 'random' && roundOrder !== 'consecutive')
 				throw new Error('Invalid round order.');
 			switch (type) {
@@ -57,6 +63,15 @@ export const actions: Actions = {
 						type,
 						roundOrder,
 						secret,
+						albums: JSON.parse(albums || '[]')
+					});
+					break;
+				case 'public':
+					trekId = await createTrek({
+						name,
+						description,
+						userId,
+						type,
 						albums: JSON.parse(albums || '[]')
 					});
 					break;
@@ -91,6 +106,9 @@ export const actions: Actions = {
 			});
 		}
 
-		throw redirect(303, `/treks/${trekId}`);
+		throw redirect(
+			303,
+			type === 'public' ? `/public-treks/${trekId}` : `/treks/${trekId}`
+		);
 	}
 };

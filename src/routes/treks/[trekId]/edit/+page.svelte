@@ -14,7 +14,12 @@
 	<div class="content-frame narrow stack">
 		<a
 			class="button ghost back-link"
-			href={resolve('/treks/[trekId]', { trekId: data.trek.id })}
+			href={resolve(
+				data.trek.type === 'public'
+					? '/public-treks/[trekId]'
+					: '/treks/[trekId]',
+				{ trekId: data.trek.id }
+			)}
 		>
 			<ArrowLeft size={16} />
 			{data.trek.name}
@@ -30,7 +35,12 @@
 				{#if form?.updateError}
 					<p class="form-error alert">{form.updateError}</p>
 				{/if}
-				{#if data.canEditStructure}
+				{#if data.trek.type === 'public'}
+					<p class="footer-note notice alert">
+						The published album lineup is fixed. You can edit the name and
+						description.
+					</p>
+				{:else if data.canEditStructure}
 					<p class="notice alert">
 						Changing the Trek structure resets its rounds, selections, and
 						ratings. Changes to the name and description preserve progress.

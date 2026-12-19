@@ -124,6 +124,7 @@ export function getProviderName(user: {
 	return user.name ?? user.email ?? 'Unknown listener';
 }
 
+/** List a listener's joined Treks with progress for the dashboard. */
 export async function listTreksForUser(userId: string) {
 	const rows = await db
 		.select({
@@ -137,6 +138,26 @@ export async function listTreksForUser(userId: string) {
 
 	return Promise.all(
 		rows.map(async ({ trek, role }) => {
+			if (trek.type === 'public') {
+				const [albums, participantCount] = await Promise.all([
+					getPublicTrekAlbums(trek.id, userId),
+					getParticipantCount(trek.id)
+				]);
+				const { currentAlbumId, ratedCount } = getPublicProgress(albums);
+				return {
+					...trek,
+					status:
+						currentAlbumId === null
+							? ('completed' as const)
+							: ('active' as const),
+					role,
+					participantCount,
+					activeYear:
+						albums.find(({ id }) => id === currentAlbumId)?.albumName ?? null,
+					completedYears: ratedCount,
+					totalYears: albums.length
+				};
+			}
 			const [rounds, participantCount] = await Promise.all([
 				getRounds(trek.id),
 				getParticipantCount(trek.id)
@@ -181,6 +202,7 @@ function getAlbumSearchScope(viewerId: string, trekId?: string) {
 			createdAt: albumSelections.createdAt,
 			trekId: trekRounds.trekId,
 			trekName: sql<string>`${treks.name}`.as('trek_name'),
+			trekType: treks.type,
 			roundId: albumSelections.roundId,
 			roundYear: trekRounds.year,
 			roundName: trekRounds.name,
@@ -201,6 +223,7 @@ function getAlbumSearchScope(viewerId: string, trekId?: string) {
 			and(
 				trekId ? eq(trekRounds.trekId, trekId) : undefined,
 				or(
+					eq(treks.type, 'public'),
 					inArray(trekRounds.status, ['rating', 'completed']),
 					and(
 						eq(trekRounds.status, 'selecting'),
@@ -274,6 +297,7 @@ export async function searchAlbumPicks({
 			createdAt: picks.createdAt,
 			trekId: picks.trekId,
 			trekName: picks.trekName,
+			trekType: picks.trekType,
 			roundId: picks.roundId,
 			roundYear: picks.roundYear,
 			roundName: picks.roundName,
@@ -315,6 +339,7 @@ export async function searchAlbumPicks({
 			imageUrl: matches.imageUrl,
 			trekId: matches.trekId,
 			trekName: matches.trekName,
+			trekType: matches.trekType,
 			roundId: matches.roundId,
 			roundYear: matches.roundYear,
 			roundName: matches.roundName,
@@ -352,6 +377,26 @@ export async function getPersonalStats(userId: string) {
 	const album = getRatedAlbumPick();
 	const normalizedArtistName = sql<string>`lower(trim(${album.artistName}))`;
 	const artistAlbumCount = count();
+	const unratedPublicPicks = db
+		.select({ id: albumSelections.id })
+		.from(trekRounds)
+		.innerJoin(albumSelections, eq(trekRounds.id, albumSelections.roundId))
+		.where(
+			and(
+				eq(trekRounds.trekId, treks.id),
+				notExists(
+					db
+						.select({ id: ratings.id })
+						.from(ratings)
+						.where(
+							and(
+								eq(ratings.selectionId, albumSelections.id),
+								eq(ratings.userId, userId)
+							)
+						)
+				)
+			)
+		);
 
 	const [
 		completedTrekRows,
@@ -364,7 +409,13 @@ export async function getPersonalStats(userId: string) {
 			.from(trekParticipants)
 			.innerJoin(treks, eq(trekParticipants.trekId, treks.id))
 			.where(
-				and(eq(trekParticipants.userId, userId), eq(treks.status, 'completed'))
+				and(
+					eq(trekParticipants.userId, userId),
+					or(
+						and(ne(treks.type, 'public'), eq(treks.status, 'completed')),
+						and(eq(treks.type, 'public'), notExists(unratedPublicPicks))
+					)
+				)
 			),
 		db
 			.select({
@@ -433,6 +484,7 @@ export async function createTrek(
 	} & (
 		| { type?: 'years'; startYear: number; endYear: number }
 		| { type: 'curated'; albums: unknown; secret?: boolean }
+		| { type: 'public'; albums: unknown }
 		| { type: 'named'; rounds: unknown }
 	)
 ) {
@@ -456,6 +508,9 @@ export async function createTrek(
 			albums = parseCuratedAlbums(input.albums);
 			secret = Boolean(input.secret);
 			break;
+		case 'public':
+			albums = parseCuratedAlbums(input.albums);
+			break;
 		case 'named':
 			namedRounds = parseNamedRounds(input.rounds);
 			break;
@@ -472,27 +527,59 @@ export async function createTrek(
 				startYear,
 				endYear,
 				secret,
-				roundOrder: input.roundOrder ?? 'random',
+				roundOrder:
+					type === 'public' ? 'consecutive' : (input.roundOrder ?? 'random'),
 				inviteCode: generateInviteCode(),
 				createdBy: input.userId
 			})
 			.returning();
-		await tx
-			.insert(trekParticipants)
-			.values({ trekId, userId: input.userId, role: 'owner' });
+		if (type !== 'public') {
+			await tx
+				.insert(trekParticipants)
+				.values({ trekId, userId: input.userId, role: 'owner' });
+		}
 		switch (type) {
 			case 'years':
 				break;
 			case 'curated':
-				await tx.insert(curatedAlbums).values(
-					albums.map((album, index) => ({
-						...album,
-						trekId,
-						position: index + 1
-					}))
-				);
-				await advanceCuratedRound(tx, trek);
+			case 'public': {
+				const lineup = await tx
+					.insert(curatedAlbums)
+					.values(
+						albums.map((album, index) => ({
+							...album,
+							trekId,
+							position: index + 1
+						}))
+					)
+					.returning({
+						id: curatedAlbums.id,
+						position: curatedAlbums.position
+					});
+				if (type === 'public') {
+					const rounds = await tx
+						.insert(trekRounds)
+						.values(
+							lineup.map(({ id, position }) => ({
+								trekId,
+								position,
+								curatedAlbumId: id,
+								status: 'pending' as const
+							}))
+						)
+						.returning({ id: trekRounds.id, position: trekRounds.position });
+					await tx.insert(albumSelections).values(
+						rounds.map(({ id, position }) => ({
+							...albums[position - 1],
+							roundId: id,
+							userId: input.userId
+						}))
+					);
+				} else {
+					await advanceCuratedRound(tx, trek);
+				}
 				break;
+			}
 			case 'named':
 				await tx.insert(trekRounds).values(
 					namedRounds.map((round, index) => ({
@@ -512,9 +599,125 @@ export async function createTrek(
 			await startNextRound(trekId);
 			break;
 		case 'curated':
+		case 'public':
 			break;
 	}
 	return trekId;
+}
+
+/** Browse published Public Treks with an optional case-insensitive title filter. */
+export function listPublicTreks(query: string) {
+	const title = query.trim();
+	return db
+		.select({ id: treks.id, name: treks.name, description: treks.description })
+		.from(treks)
+		.where(
+			and(
+				eq(treks.type, 'public'),
+				title
+					? sql`strpos(lower(${treks.name}), lower(${title})) > 0`
+					: undefined
+			)
+		)
+		.orderBy(desc(treks.createdAt), asc(treks.id));
+}
+
+/** Read the published lineup and the viewer's own participation in a Public Trek. */
+export async function getPublicTrekDetail(trekId: string, viewerId?: string) {
+	const trek = await getTrek(trekId);
+	if (trek?.type !== 'public') {
+		throw error(404, 'Public Trek not found.');
+	}
+	const member = viewerId ? await getMembership(trekId, viewerId) : null;
+	const isCurator = viewerId === trek.createdBy;
+	const [albums, rankings, participantCount] = await Promise.all([
+		getPublicTrekAlbums(trekId, member?.userId),
+		getPublicRankings(trekId),
+		isCurator ? getParticipantCount(trekId) : 0
+	]);
+	return {
+		trek: { id: trek.id, name: trek.name, description: trek.description },
+		albums,
+		rankings,
+		isCurator,
+		canDelete: isCurator && participantCount === 0,
+		progress: member ? getPublicProgress(albums) : null
+	};
+}
+
+/** Aggregate only the album data and counts that can appear in the public preview. */
+async function getPublicRankings(trekId: string) {
+	const rows = await db
+		.select({
+			id: albumSelections.id,
+			...selectionMetadata,
+			ratingCount: count(ratings.id),
+			averageScoreTenth: sql<number>`avg(${ratings.scoreTenth})`.mapWith(Number)
+		})
+		.from(trekRounds)
+		.innerJoin(albumSelections, eq(trekRounds.id, albumSelections.roundId))
+		.innerJoin(ratings, eq(ratings.selectionId, albumSelections.id))
+		.where(eq(trekRounds.trekId, trekId))
+		.groupBy(albumSelections.id);
+	return rankByScore(
+		rows.sort(compareRankedAlbums),
+		(album) => album.averageScoreTenth
+	).map((album) => ({
+		...album,
+		averageScore: formatScore(album.averageScoreTenth)
+	}));
+}
+
+/** Load the shared picks in published order, with only the viewer's own Ratings. */
+function getPublicTrekAlbums(
+	trekId: string,
+	listenerId?: string,
+	reader: DatabaseReader = db
+) {
+	return reader
+		.select({
+			id: albumSelections.id,
+			position: trekRounds.position,
+			...selectionMetadata,
+			rating: { scoreTenth: ratings.scoreTenth, note: ratings.note }
+		})
+		.from(trekRounds)
+		.innerJoin(albumSelections, eq(trekRounds.id, albumSelections.roundId))
+		.leftJoin(
+			ratings,
+			listenerId
+				? and(
+						eq(ratings.selectionId, albumSelections.id),
+						eq(ratings.userId, listenerId)
+					)
+				: sql`false`
+		)
+		.where(eq(trekRounds.trekId, trekId))
+		.orderBy(asc(trekRounds.position));
+}
+
+/** Derive a listener's progress from the shared picks they have rated. */
+function getPublicProgress(
+	albums: Awaited<ReturnType<typeof getPublicTrekAlbums>>
+) {
+	return {
+		ratedCount: albums.filter((album) => album.rating !== null).length,
+		currentAlbumId: albums.find((album) => album.rating === null)?.id ?? null
+	};
+}
+
+/** Join a published Trek without affecting another listener's progress. */
+export async function joinPublicTrek(trekId: string, userId: string) {
+	await db.transaction(async (tx) => {
+		const trek = await lockTrek(tx, trekId);
+		if (trek.type !== 'public') {
+			throw error(404, 'Public Trek not found.');
+		}
+		await tx
+			.insert(trekParticipants)
+			.values({ trekId, userId })
+			.onConflictDoNothing();
+	});
 }
 
 export async function getTrekByInviteCode(inviteCode: string) {
@@ -535,6 +738,8 @@ export async function joinTrek(inviteCode: string, userId: string) {
 	}
 
 	switch (trek.type) {
+		case 'public':
+			throw error(404, 'Invite not found.');
 		case 'curated':
 			return db.transaction(async (tx) => {
 				const locked = await lockCuratedTrek(tx, trek.id);
@@ -617,7 +822,7 @@ export async function joinTrek(inviteCode: string, userId: string) {
 export async function getSimpleTrekDetail(trekId: string, userId: string) {
 	const trek = await getTrek(trekId);
 
-	if (!trek) {
+	if (!trek || trek.type === 'public') {
 		throw error(404, 'Trek not found.');
 	}
 
@@ -633,7 +838,7 @@ export async function getSimpleTrekDetail(trekId: string, userId: string) {
 export async function getTrekDetail(trekId: string, userId: string) {
 	const trek = await getTrek(trekId);
 
-	if (!trek) {
+	if (!trek || trek.type === 'public') {
 		throw error(404, 'Trek not found.');
 	}
 
@@ -752,6 +957,7 @@ export async function getConcludedYearDetail(input: {
 			break;
 		case 'curated':
 		case 'named':
+		case 'public':
 			throw error(404, 'Trek not found.');
 	}
 
@@ -816,10 +1022,15 @@ type TrekConfiguration =
 			roundOrder: 'random' | 'consecutive';
 	  };
 
+/** Load the settings a Trek's owner can edit. */
 export async function getTrekEditData(trekId: string, userId: string) {
-	await assertOwner(trekId, userId);
 	const trek = await getTrek(trekId);
 	if (!trek) throw error(404, 'Trek not found.');
+	if (trek.type === 'public') {
+		assertCurator(trek, userId);
+		return { trek, canEditStructure: false, albums: [], rounds: [] };
+	}
+	await assertOwner(trekId, userId);
 	const [participantCount, rounds, albums] = await Promise.all([
 		getParticipantCount(trekId),
 		getRounds(trekId),
@@ -864,6 +1075,14 @@ export async function updateTrek(input: {
 			.where(eq(treks.id, input.trekId))
 			.for('update');
 		if (!trek) throw error(404, 'Trek not found.');
+		if (trek.type === 'public') {
+			assertCurator(trek, input.userId);
+			if (input.configuration) {
+				throw error(409, 'The published album lineup is fixed.');
+			}
+			await tx.update(treks).set(details).where(eq(treks.id, trek.id));
+			return { structureUpdated: false };
+		}
 		const [membership] = await tx
 			.select()
 			.from(trekParticipants)
@@ -1132,7 +1351,23 @@ export async function removeParticipant(input: {
 	}
 }
 
+/** Delete a Trek while its enrollment rules permit deletion by the owner. */
 export async function deleteTrek(input: { trekId: string; userId: string }) {
+	const trek = await getTrek(input.trekId);
+	if (trek?.type === 'public') {
+		await db.transaction(async (tx) => {
+			const locked = await lockTrek(tx, input.trekId);
+			assertCurator(locked, input.userId);
+			if ((await getParticipantCount(locked.id, tx)) > 0) {
+				throw error(
+					409,
+					'A Public Trek can only be deleted before anyone joins.'
+				);
+			}
+			await tx.delete(treks).where(eq(treks.id, locked.id));
+		});
+		return;
+	}
 	await assertOwner(input.trekId, input.userId);
 
 	if ((await getParticipantCount(input.trekId)) > 1) {
@@ -1158,7 +1393,7 @@ export async function selectAlbum(
 ) {
 	await assertMember(trekId, userId);
 	const trek = await getTrek(trekId);
-	if (isCuratedTrek(trek)) {
+	if (isCuratedTrek(trek) || trek?.type === 'public') {
 		throw error(409, 'Curated albums are fixed when the trek is created.');
 	}
 	validateAlbumInput(input);
@@ -1316,7 +1551,7 @@ export async function deleteOwnSelection(input: {
 	await assertMember(input.trekId, input.userId);
 
 	const trek = await getTrek(input.trekId);
-	if (isCuratedTrek(trek)) {
+	if (isCuratedTrek(trek) || trek?.type === 'public') {
 		throw error(409, 'Curated albums cannot be deleted.');
 	}
 	if (trek?.type === 'named') {
@@ -1380,6 +1615,48 @@ export async function rateSelection(input: {
 	}
 
 	const trek = await getTrek(input.trekId);
+	if (trek?.type === 'public') {
+		await db.transaction(async (tx) => {
+			// Serialize one listener's submissions without locking other listeners' progress.
+			const [member] = await tx
+				.select({ userId: trekParticipants.userId })
+				.from(trekParticipants)
+				.where(
+					and(
+						eq(trekParticipants.trekId, trek.id),
+						eq(trekParticipants.userId, input.userId)
+					)
+				)
+				.for('update');
+			if (!member) {
+				throw error(403, 'You are not a participant in this trek.');
+			}
+			const albums = await getPublicTrekAlbums(trek.id, input.userId, tx);
+			const album = albums.find(({ id }) => id === input.selectionId);
+			if (!album) {
+				throw error(404, 'Album selection not found.');
+			}
+			if (
+				!album.rating &&
+				album.id !== getPublicProgress(albums).currentAlbumId
+			) {
+				throw error(409, 'Rate your current album before moving on.');
+			}
+			const values = {
+				scoreTenth: input.scoreTenth,
+				note: cleanOptional(input.note),
+				updatedAt: new Date()
+			};
+			await tx
+				.insert(ratings)
+				.values({ ...values, selectionId: album.id, userId: input.userId })
+				.onConflictDoUpdate({
+					target: [ratings.selectionId, ratings.userId],
+					set: values
+				});
+		});
+		return;
+	}
 	if (trek?.type === 'named') {
 		await db.transaction(async (tx) => {
 			await lockTrek(tx, trek.id);
@@ -1544,6 +1821,11 @@ export async function startNextRound(trekId: string) {
 	}
 
 	switch (trek.type) {
+		case 'public':
+			throw error(
+				409,
+				'Public Trek listeners advance by rating their current album.'
+			);
 		case 'curated':
 			return db.transaction(async (tx) =>
 				advanceCuratedRound(tx, await lockCuratedTrek(tx, trekId))
@@ -1656,6 +1938,13 @@ async function assertOwner(trekId: string, userId: string) {
 	return membership;
 }
 
+/** Public Trek ownership exists independently of enrollment. */
+function assertCurator(trek: Trek, userId: string) {
+	if (trek.createdBy !== userId) {
+		throw error(403, 'Only the Curator can do that.');
+	}
+}
+
 async function getTrek(trekId: string) {
 	const rows = await db
 		.select()
@@ -1685,8 +1974,11 @@ async function getMembership(
 	return rows[0] ?? null;
 }
 
-async function getParticipantCount(trekId: string) {
-	const rows = await db
+async function getParticipantCount(
+	trekId: string,
+	reader: DatabaseReader = db
+) {
+	const rows = await reader
 		.select({ value: count() })
 		.from(trekParticipants)
 		.where(eq(trekParticipants.trekId, trekId))
@@ -1724,15 +2016,7 @@ function isActiveRound(round: TrekRound) {
 }
 
 function isCuratedTrek(trek: Trek | null) {
-	if (!trek) return false;
-
-	switch (trek.type) {
-		case 'years':
-		case 'named':
-			return false;
-		case 'curated':
-			return true;
-	}
+	return trek?.type === 'curated';
 }
 
 async function getRatingCountForRound(roundId: string) {
@@ -2003,6 +2287,7 @@ export async function getRankedAlbumsForUser(
 				year: trekRounds.year,
 				trekId: trekRounds.trekId,
 				trekName: treks.name,
+				trekType: treks.type,
 				roundPosition: trekRounds.position,
 				userName: users.name,
 				userEmail: users.email,
@@ -2142,27 +2427,35 @@ async function resolveRanking(selections: AlbumSelection[]) {
 				averageScore: formatScore(averageScoreTenth)
 			};
 		})
-		.sort((left, right) => {
-			if (left.averageScoreTenth === null && right.averageScoreTenth === null) {
-				return (
-					(left.year ?? 0) - (right.year ?? 0) ||
-					left.albumName.localeCompare(right.albumName) ||
-					left.artistName.localeCompare(right.artistName)
-				);
-			}
-
-			if (left.averageScoreTenth === null) return 1;
-			if (right.averageScoreTenth === null) return -1;
-
-			return (
-				right.averageScoreTenth - left.averageScoreTenth ||
-				right.ratingCount - left.ratingCount ||
-				(left.year ?? 0) - (right.year ?? 0) ||
-				left.albumName.localeCompare(right.albumName) ||
-				left.artistName.localeCompare(right.artistName)
-			);
-		});
+		.sort(compareRankedAlbums);
 	return rankByScore(sorted, (album) => album.averageScoreTenth);
+}
+
+type RankedAlbum = {
+	averageScoreTenth: number | null;
+	ratingCount: number;
+	year?: number | null;
+	albumName: string;
+	artistName: string;
+};
+
+/** Order rated albums by average, breaking score ties with the existing album order. */
+function compareRankedAlbums(left: RankedAlbum, right: RankedAlbum) {
+	if (left.averageScoreTenth !== null && right.averageScoreTenth !== null) {
+		const scoreOrder =
+			right.averageScoreTenth - left.averageScoreTenth ||
+			right.ratingCount - left.ratingCount;
+		if (scoreOrder !== 0) {
+			return scoreOrder;
+		}
+	} else if (left.averageScoreTenth !== right.averageScoreTenth) {
+		return left.averageScoreTenth === null ? 1 : -1;
+	}
+	return (
+		(left.year ?? 0) - (right.year ?? 0) ||
+		left.albumName.localeCompare(right.albumName) ||
+		left.artistName.localeCompare(right.artistName)
+	);
 }
 
 export async function getRankedConcludedYearsCountForTrek(trekId: string) {
@@ -2426,6 +2719,7 @@ async function getTrekRoundCount(trek: Trek, rounds: TrekRound[]) {
 		case 'curated':
 			return (await getCuratedAlbums(trek.id)).length;
 		case 'named':
+		case 'public':
 			return rounds.length;
 	}
 }
@@ -2441,6 +2735,7 @@ function getTrekRoundCountFromData(
 		case 'curated':
 			return curatedCount;
 		case 'named':
+		case 'public':
 			return rounds.length;
 	}
 }
@@ -2458,6 +2753,7 @@ function getRemainingRoundCount(
 		case 'curated':
 			return curatedCount - completedCount;
 		case 'named':
+		case 'public':
 			return rounds.filter((round) => round.status === 'pending').length;
 	}
 }
@@ -2483,6 +2779,7 @@ async function getCuratedListForTrek(
 	switch (trek.type) {
 		case 'years':
 		case 'named':
+		case 'public':
 			return [];
 		case 'curated': {
 			const albums = await getCuratedAlbums(trek.id);
@@ -2568,6 +2865,7 @@ function getDisplayRounds(trek: Trek, rounds: TrekRound[]) {
 			return sortRoundsByYear(rounds);
 		case 'curated':
 		case 'named':
+		case 'public':
 			return rounds;
 	}
 }
@@ -2620,6 +2918,7 @@ async function lockCuratedTrek(tx: TrekTransaction, trekId: string) {
 			return trek;
 		case 'years':
 		case 'named':
+		case 'public':
 			throw error(404, 'Curated trek not found.');
 	}
 }

@@ -2,16 +2,18 @@
 	import type { AlbumInput } from '$lib/curated-albums';
 	import { parseCuratedAlbums } from '$lib/curated-albums';
 	import { initials } from '$lib/utils';
-	import { Search, Plus, Trash2 } from '@lucide/svelte';
+	import { ArrowDown, ArrowUp, Search, Plus, Trash2 } from '@lucide/svelte';
 
 	let {
 		albums = $bindable<AlbumInput[]>([]),
 		spotifySearchConfigured,
-		roundOrder
+		roundOrder,
+		isPublic = false
 	}: {
 		albums: AlbumInput[];
 		spotifySearchConfigured: boolean;
 		roundOrder: 'random' | 'consecutive';
+		isPublic?: boolean;
 	} = $props();
 	let query = $state('');
 	let results = $state<AlbumInput[]>([]);
@@ -80,13 +82,30 @@
 			imageUrl = '';
 		}
 	}
+	function moveAlbum(index: number, offset: -1 | 1) {
+		const destination = index + offset;
+		if (destination < 0 || destination >= albums.length) {
+			return;
+		}
+		const updated = [...albums];
+		[updated[index], updated[destination]] = [
+			updated[destination],
+			updated[index]
+		];
+		albums = updated;
+	}
 </script>
 
 <div class="stack">
 	<p class="footer-note">
-		Add as many albums as you like. Each round uses one album
-		{roundOrder === 'consecutive' ? 'in this list order' : 'at random'}. The
-		list can be edited until another participant joins.
+		{#if isPublic}
+			Listeners follow this album order. Publishing makes the lineup visible and
+			fixes its order.
+		{:else}
+			Add as many albums as you like. Each round uses one album
+			{roundOrder === 'consecutive' ? 'in this list order' : 'at random'}. The
+			list can be edited until another participant joins.
+		{/if}
 	</p>
 	<input type="hidden" name="albums" value={JSON.stringify(albums)} />
 	<div class="grid">
@@ -193,13 +212,31 @@
 				<strong>{album.albumName}</strong>
 				<p class="footer-note">{album.artistName}</p>
 			</div>
-			<button
-				type="button"
-				class="button danger small"
-				aria-label={`Remove ${album.albumName}`}
-				onclick={() => (albums = albums.filter((_, i) => i !== index))}
-				><Trash2 size={16} /></button
-			>
+			<div class="picker-actions">
+				{#if isPublic}
+					<button
+						type="button"
+						class="button small"
+						aria-label={`Move ${album.albumName} up`}
+						disabled={index === 0}
+						onclick={() => moveAlbum(index, -1)}><ArrowUp size={16} /></button
+					>
+					<button
+						type="button"
+						class="button small"
+						aria-label={`Move ${album.albumName} down`}
+						disabled={index === albums.length - 1}
+						onclick={() => moveAlbum(index, 1)}><ArrowDown size={16} /></button
+					>
+				{/if}
+				<button
+					type="button"
+					class="button danger small"
+					aria-label={`Remove ${album.albumName}`}
+					onclick={() => (albums = albums.filter((_, i) => i !== index))}
+					><Trash2 size={16} /></button
+				>
+			</div>
 		</div>
 	{/each}
 </div>
@@ -213,6 +250,11 @@
 	}
 	.cover {
 		width: 3rem;
+	}
+	.picker-actions {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.25rem;
 	}
 	.manual {
 		margin-block-start: var(--gap);

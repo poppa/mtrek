@@ -80,17 +80,19 @@
 						album.roundName ??
 						`Round ${album.roundPosition}`}
 					{@const href =
-						album.roundStatus === 'completed'
-							? album.roundYear === null
-								? resolve('/treks/[trekId]/rounds/[roundId]', {
-										trekId: album.trekId,
-										roundId: album.roundId
-									})
-								: resolve('/treks/[trekId]/years/[year]', {
-										trekId: album.trekId,
-										year: String(album.roundYear)
-									})
-							: resolve('/treks/[trekId]', { trekId: album.trekId })}
+						album.trekType === 'public'
+							? resolve('/public-treks/[trekId]', { trekId: album.trekId })
+							: album.roundStatus === 'completed'
+								? album.roundYear === null
+									? resolve('/treks/[trekId]/rounds/[roundId]', {
+											trekId: album.trekId,
+											roundId: album.roundId
+										})
+									: resolve('/treks/[trekId]/years/[year]', {
+											trekId: album.trekId,
+											year: String(album.roundYear)
+										})
+								: resolve('/treks/[trekId]', { trekId: album.trekId })}
 					<AlbumCard {album}>
 						{#snippet footer()}
 							<a class="muted underline" {href}
